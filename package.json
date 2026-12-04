@@ -1,0 +1,13 @@
+{
+  "name": "riwaya-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:server": "pnpm -C server dev",
+    "dev:web": "pnpm -C web dev",
+    "build": "pnpm -C web build",
+    "start": "node server/src/index.js"
+  }
+}
