@@ -46,7 +46,7 @@ export function BuildDialog({
   return (
     <Modal
       title="Build the result"
-      subtitle="Cuts, fits and merges are applied now. Preview files are temporary; builds are kept in the project."
+      subtitle="Cuts, fits and merges are applied now. The result timeline is a live preview; builds are kept in the project."
       onClose={onClose}
       width={620}
       footer={

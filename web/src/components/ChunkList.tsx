@@ -19,7 +19,6 @@ interface Props {
   onBulkToggle: (enabled: boolean) => void
   onBulkMerge: () => void
   onAddToOutput: () => void
-  onSplitAtPlayhead: () => void
   onOpenSplit: () => void
 }
 
@@ -39,7 +38,6 @@ export function ChunkList({
   onBulkToggle,
   onBulkMerge,
   onAddToOutput,
-  onSplitAtPlayhead,
   onOpenSplit,
 }: Props) {
   const [filter, setFilter] = useState<ChunkType | 'all'>('all')
@@ -99,11 +97,8 @@ export function ChunkList({
       </div>
 
       <div className="pane-actions">
-        <button type="button" className="btn sm" onClick={onSplitAtPlayhead}>
-          Split at playhead
-        </button>
         <button type="button" className="btn sm" onClick={onOpenSplit}>
-          Import / pause split
+          Import transcript / pause split
         </button>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Brand } from './components/Brand'
 import { ProjectsPage } from './components/ProjectsPage'
 import { ProjectEditor } from './components/ProjectEditor'
+import { ThemeToggle } from './components/ThemeToggle'
 
 type Route = { page: 'home' } | { page: 'project'; id: string }
 
@@ -35,7 +36,10 @@ export default function App() {
     <div className="home">
       <header className="home-bar">
         <Brand />
-        <span className="local-chip">Runs on this machine</span>
+        <div className="home-actions">
+          <span className="local-chip">Runs on this machine</span>
+          <ThemeToggle />
+        </div>
       </header>
       <ProjectsPage onOpen={openProject} />
     </div>

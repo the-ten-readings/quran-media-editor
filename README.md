@@ -54,8 +54,25 @@ PORT=9000 DATA_DIR=/path/to/riwaya-data pnpm start
    - **Source order** keeps every chunk from the source.
    - **Only… Use types** keeps just the selected chunk types.
    - Drag sequence items to reorder, or edit fit targets in the inspector.
-8. **Preview** renders a temporary MP3. **Build** writes a real MP3 into the project and
-   offers a download or the file path.
+8. Play the **Result timeline** to hear the assembled sequence immediately. It is a
+   virtual preview: the browser plays each source or replacement segment in order, with
+   no render step. **Build** writes the real MP3 into the project and offers a download or
+   the file path.
+
+### Timeline controls
+
+- Scroll over a timeline to zoom that track around the cursor. Each track keeps its own
+  zoom; the readout in the track header snaps back to **Fit**.
+- Click a chunk to select it and seek to that point. The chunk action bar appears under
+  the track: change its type, play it, exclude it, merge it, add it to the sequence or
+  delete it.
+- Drag a chunk edge to move a cut. Double-click a chunk to audition it; double-click the
+  ruler to play or pause the whole track.
+- Enable **Sync playheads** to move the other timeline to the same time while you scrub
+  or play.
+- The first and last transcript words are shown at the bottom of each chunk.
+- The theme toggle switches between the neutral dark console and the warm white theme;
+  the choice is remembered.
 
 Deleting a chunk removes its boundary and gives the audio to the neighbour; excluding a
 chunk keeps the split but skips it in the sequence.
@@ -66,7 +83,6 @@ chunk keeps the split but skips it in the sequence.
 data/
   projects/<id>/project.json     project, tracks, chunks, sequence, settings
   projects/<id>/audio/           copied source audio and <track>.peaks.json
-  previews/                      temporary preview MP3s
   builds/                        finished MP3s
   tmp/                           ffmpeg scratch files
 ```
@@ -80,5 +96,4 @@ project folder, so the original file can move afterwards.
 - Replacement items are optionally time-stretched (ffmpeg `atempo`) to keep the source
   timing. Fit targets are per sequence item and default to the source slot length.
 - Gain is measured once at import (`loudnorm`, target −16 LUFS, clamped to ±12 dB).
-- Preview files are cached by a fingerprint of the sequence; builds are kept until you
-  delete them.
+- Builds are kept until you delete them.

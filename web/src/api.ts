@@ -84,11 +84,6 @@ export const api = {
   putMappings: (id: string, mappings: Record<string, string>) =>
     request<Project>(`/projects/${id}/mappings`, jsonInit('PUT', { mappings })),
 
-  preview: (id: string) =>
-    request<{ cached: true; url: string; duration: number } | { jobId: string }>(
-      `/projects/${id}/preview`,
-      jsonInit('POST'),
-    ),
   build: (
     id: string,
     body: { fileName: string; bitrate: number; exportMode: 'single' | 'types' },

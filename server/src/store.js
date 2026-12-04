@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { DEFAULT_SETTINGS, PROJECTS_DIR, TMP_DIR, BUILDS_DIR, PREVIEWS_DIR } from './config.js'
+import { DEFAULT_SETTINGS, PROJECTS_DIR, TMP_DIR, BUILDS_DIR } from './config.js'
 import { httpError, nowIso } from './util.js'
 
 const cache = new Map()
@@ -33,7 +33,6 @@ export async function initStore() {
   await fs.mkdir(PROJECTS_DIR, { recursive: true })
   await fs.mkdir(TMP_DIR, { recursive: true })
   await fs.mkdir(BUILDS_DIR, { recursive: true })
-  await fs.mkdir(PREVIEWS_DIR, { recursive: true })
 }
 
 export function newProject(name) {

@@ -7,7 +7,6 @@ import {
   AUDIO_EXT,
   BUILDS_DIR,
   CHUNK_TYPES,
-  PREVIEWS_DIR,
   TMP_DIR,
 } from './config.js'
 import {
@@ -25,7 +24,6 @@ import {
   applyOutput,
   decorateProject,
   generateOutput,
-  outputDuration,
   sanitizeChunks,
   sanitizeOutputItems,
   setTrackUpdated,
@@ -435,69 +433,6 @@ router.put(
       project.mappings = mappings
     })
     res.json(decorate(updated))
-  }),
-)
-
-/* ------------------------------------------------------------------- preview */
-
-router.post(
-  '/projects/:id/preview',
-  asyncRoute(async (req, res) => {
-    const project = decorateProject(await readProject(req.params.id))
-    const items = project.output.items || []
-    if (!items.length) throw httpError(400, 'The output sequence is empty')
-
-    const bitrate = Number(project.settings.previewBitrate) || 128
-    const fingerprint = crypto
-      .createHash('sha1')
-      .update(
-        JSON.stringify({
-          items,
-          tracks: project.tracks.map((t) => [t.id, t.updatedAt, t.gainDb]),
-          bitrate,
-          fadeMs: project.settings.fadeMs,
-        }),
-      )
-      .digest('hex')
-      .slice(0, 16)
-    const fileName = `preview-${fingerprint}.mp3`
-    const outFile = path.join(PREVIEWS_DIR, fileName)
-    const url = `/api/projects/${project.id}/previews/${fileName}`
-
-    if (await pathExists(outFile)) {
-      res.json({ cached: true, url, duration: outputDuration(items) })
-      return
-    }
-
-    const tracks = trackMap(project)
-    const job = createJob({
-      projectId: project.id,
-      kind: 'preview',
-      run: async ({ onProgress }) => {
-        const result = await renderItems({
-          items,
-          tracksById: tracks,
-          outFile,
-          bitrate,
-          fadeMs: project.settings.fadeMs,
-          tmpDir: path.join(TMP_DIR, `preview-${project.id}-${Date.now()}`),
-          onProgress,
-        })
-        return { url, duration: result.duration, segments: result.segments }
-      },
-    })
-    res.status(202).json({ jobId: job.id })
-  }),
-)
-
-router.get(
-  '/projects/:id/previews/:file',
-  asyncRoute(async (req, res) => {
-    const file = req.params.file
-    if (!/^preview-[a-f0-9]{8,32}\.mp3$/.test(file)) throw httpError(400, 'Invalid preview name')
-    const abs = path.join(PREVIEWS_DIR, file)
-    if (!(await pathExists(abs))) throw httpError(404, 'Preview not found')
-    res.sendFile(abs)
   }),
 )
 

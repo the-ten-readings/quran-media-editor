@@ -69,7 +69,6 @@ export interface Settings {
   replaceTypes: ChunkType[]
   defaultFit: boolean
   fadeMs: number
-  previewBitrate: number
   buildBitrate: number
 }
 
@@ -116,7 +115,7 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'error'
 export interface Job {
   id: string
   projectId: string
-  kind: 'preview' | 'build'
+  kind: 'build'
   status: JobStatus
   progress: number
   phase: string

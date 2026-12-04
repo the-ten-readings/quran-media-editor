@@ -12,8 +12,10 @@ import type {
   Track,
   TrackRole,
 } from '../types'
-import { clamp, round } from '../lib/format'
+import { clamp, formatTime, round } from '../lib/format'
+import { TYPE_META, TYPE_ORDER } from '../lib/theme'
 import { Brand } from './Brand'
+import { ThemeToggle } from './ThemeToggle'
 import { WaveformTrack, type WaveformApi } from './WaveformTrack'
 import { ChunkList } from './ChunkList'
 import { Inspector } from './Inspector'
@@ -36,11 +38,11 @@ interface HistoryEntry {
   time: number
 }
 
-function placeholderJob(projectId: string, kind: 'preview' | 'build'): Job {
+function placeholderJob(projectId: string): Job {
   return {
     id: '',
     projectId,
-    kind,
+    kind: 'build',
     status: 'running',
     progress: 0,
     phase: 'Preparing',
@@ -66,15 +68,16 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
   const [activePlayTrack, setActivePlayTrack] = useState<string | null>(null)
-  const [zoom, setZoom] = useState<number | null>(null)
+  const [zooms, setZooms] = useState<Record<string, number | null>>({})
+  const [syncPlayheads, setSyncPlayheads] = useState(false)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [nameDraft, setNameDraft] = useState('')
 
-  const [previewJob, setPreviewJob] = useState<Job | null>(null)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [buildJob, setBuildJob] = useState<Job | null>(null)
   const [buildResult, setBuildResult] = useState<Build[] | null>(null)
+  const syncRef = useRef(false)
+  syncRef.current = syncPlayheads
 
   const toastCounter = useRef(0)
   const waveApis = useRef(new Map<string, WaveformApi>())
@@ -851,33 +854,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     setSelectedItemId(null)
   }
 
-  /* --------------------------------------------------------------- preview */
-
-  async function startPreview() {
-    if (previewJob && (previewJob.status === 'running' || previewJob.status === 'queued')) return
-    try {
-      await flushAllSaves()
-      const current = projectRef.current
-      if (!current) return
-      setPreviewJob(placeholderJob(current.id, 'preview'))
-      const response = await api.preview(current.id)
-      if ('cached' in response) {
-        setPreviewUrl(response.url)
-        setPreviewJob(null)
-        return
-      }
-      const result = await watchJob(response.jobId, (job) => setPreviewJob(job))
-      if (result?.url) {
-        setPreviewUrl(result.url)
-        pushToast('Preview ready.', 'success')
-      }
-      setPreviewJob(null)
-    } catch (err) {
-      reportError(err)
-      setPreviewJob(null)
-    }
-  }
-
   /* ----------------------------------------------------------------- build */
 
   async function startBuild(options: { fileName: string; bitrate: number; exportMode: 'single' | 'types' }) {
@@ -886,7 +862,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
       const current = projectRef.current
       if (!current) return
       setBuildResult(null)
-      setBuildJob(placeholderJob(current.id, 'build'))
+      setBuildJob(placeholderJob(current.id))
       const response = await api.build(current.id, options)
       const result = await watchJob(response.jobId, (job) => setBuildJob(job))
       if (result?.builds) {
@@ -931,6 +907,55 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   function playChunk() {
     if (!selectedChunk) return
     waveApis.current.get(selectedChunk.trackId)?.playChunk(selectedChunk.chunkId)
+  }
+
+  function setTrackZoom(trackId: string, value: number | null) {
+    setZooms((current) => ({ ...current, [trackId]: value }))
+  }
+
+  function handleTrackTime(trackId: string, time: number) {
+    playheads.current[trackId] = time
+    if (!syncRef.current) return
+    for (const [id, apiValue] of waveApis.current) {
+      if (id === trackId) continue
+      apiValue.setTime(time)
+      playheads.current[id] = time
+    }
+  }
+
+  function handleSyncChange(checked: boolean) {
+    setSyncPlayheads(checked)
+    if (!checked) return
+    const from = activePlayTrack ?? selectedChunk?.trackId ?? project?.tracks[0]?.id
+    if (!from) return
+    const time = playheads.current[from]
+    if (time == null) return
+    for (const [id, apiValue] of waveApis.current) {
+      if (id === from) continue
+      apiValue.setTime(time)
+      playheads.current[id] = time
+    }
+  }
+
+  function splitTrackAtPlayhead(trackId: string) {
+    const time = playheads.current[trackId]
+    if (time == null) {
+      pushToast('Click the waveform to place the playhead first.', 'error')
+      return
+    }
+    splitAt(trackId, time)
+  }
+
+  function setSelectedChunkType(type: ChunkType) {
+    if (!selectedChunk) return
+    pushHistory(selectedChunk.trackId)
+    updateChunks(selectedChunk.trackId, (chunks) =>
+      chunks.map((chunk) => (chunk.id === selectedChunk.chunkId ? { ...chunk, type } : chunk)),
+    )
+  }
+
+  function scrollToResult() {
+    document.querySelector('.output-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   if (loading) {
@@ -989,10 +1014,14 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           <button type="button" className="btn sm" onClick={undo} title="Undo last cut change (Ctrl+Z)">
             Undo
           </button>
-          <button type="button" className="btn sm" onClick={startPreview} disabled={!project.output.items.length}>
-            {previewJob && (previewJob.status === 'running' || previewJob.status === 'queued')
-              ? 'Previewing…'
-              : 'Preview'}
+          <button
+            type="button"
+            className="btn sm"
+            onClick={scrollToResult}
+            disabled={!project.output.items.length}
+            title="Jump to the result timeline"
+          >
+            Result
           </button>
           <button
             type="button"
@@ -1006,6 +1035,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           >
             Build
           </button>
+          <ThemeToggle />
         </div>
       </header>
 
@@ -1031,7 +1061,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onBulkToggle={bulkToggle}
           onBulkMerge={bulkMerge}
           onAddToOutput={addSelectedToOutput}
-          onSplitAtPlayhead={splitAtPlayhead}
           onOpenSplit={() => {
             if (activeTrackId) setDialog({ kind: 'split', trackId: activeTrackId })
           }}
@@ -1039,38 +1068,27 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
 
         <main className="editor-main">
           <div className="editor-toolbar">
-            <div className="zoom-group">
-              <button
-                type="button"
-                className="btn xs"
-                onClick={() => setZoom((value) => (value === null ? null : Math.max(2, Math.round(value / 1.5))))}
-                disabled={zoom === null}
-                aria-label="Zoom out"
-              >
-                −
-              </button>
-              <span className="zoom-readout">{zoom === null ? 'Fit' : `${Math.round(zoom)} px/s`}</span>
-              <button
-                type="button"
-                className="btn xs"
-                onClick={() =>
-                  setZoom((value) => {
-                    const fit = Math.max(2, Math.round((window.innerWidth - 700) / Math.max(activeTrack?.duration || 60, 1)))
-                    const base = value ?? fit
-                    return Math.min(1200, Math.max(base + 1, Math.round(base * 1.5)))
-                  })
-                }
-                aria-label="Zoom in"
-              >
-                +
-              </button>
-              <button type="button" className="btn xs" onClick={() => setZoom(null)}>
-                Reset
-              </button>
+            <div className="toolbar-left">
+              <label className="check-inline sync-toggle">
+                <input
+                  type="checkbox"
+                  checked={syncPlayheads}
+                  onChange={(event) => handleSyncChange(event.target.checked)}
+                />
+                Sync playheads
+              </label>
+              <span className="hint toolbar-hint">
+                Scroll a timeline to zoom it. Drag a chunk edge to cut. Double-click a chunk to audition.
+              </span>
             </div>
-            <span className="hint toolbar-hint">
-              Drag a region edge to cut. Double-click a region to audition it.
-            </span>
+            <div className="type-legend" aria-label="Chunk type colors">
+              {TYPE_ORDER.map((type) => (
+                <span key={type}>
+                  <i className="dot" style={{ background: TYPE_META[type].color }} />
+                  {TYPE_META[type].label}
+                </span>
+              ))}
+            </div>
           </div>
 
           <div className="tracks">
@@ -1103,7 +1121,10 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     chunks={track.chunks}
                     selectedId={selectedChunk?.trackId === track.id ? selectedChunk.chunkId : null}
                     activePlayTrack={activePlayTrack}
-                    zoom={zoom}
+                    zoom={zooms[track.id] ?? null}
+                    onZoom={(value) => setTrackZoom(track.id, value)}
+                    onSplit={() => splitTrackAtPlayhead(track.id)}
+                    onImport={() => setDialog({ kind: 'split', trackId: track.id })}
                     onSelectChunk={(chunkId) => activateChunk(track.id, chunkId, false)}
                     onBoundary={(chunkId, side, value) => changeBoundary(track.id, chunkId, side, value)}
                     onPlayStart={(trackId) => setActivePlayTrack(trackId)}
@@ -1111,18 +1132,62 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                       if (apiValue) waveApis.current.set(trackId, apiValue)
                       else waveApis.current.delete(trackId)
                     }}
-                    onTime={(trackId, time) => {
-                      playheads.current[trackId] = time
-                    }}
+                    onTime={handleTrackTime}
                   />
-                  <div className="track-inline-actions">
-                    <button type="button" className="btn xs" onClick={() => setDialog({ kind: 'split', trackId: track.id })}>
-                      Import / pause split
-                    </button>
-                    <button type="button" className="btn xs" onClick={() => setActiveTrackId(track.id)}>
-                      Show chunks
-                    </button>
-                  </div>
+                  {selectedChunk?.trackId === track.id && selectedChunkValue && (
+                    <div className="track-actionbar">
+                      <div className="tab-id">
+                        <span className="tab-index">
+                          {track.chunks.findIndex((chunk) => chunk.id === selectedChunkValue.id) + 1}
+                        </span>
+                        <span className="tab-meta">
+                          {TYPE_META[selectedChunkValue.type].label} ·{' '}
+                          {formatTime(selectedChunkValue.start, { ms: false })} –{' '}
+                          {formatTime(selectedChunkValue.end, { ms: false })}
+                        </span>
+                      </div>
+                      <div className="tab-types">
+                        {TYPE_ORDER.map((type) => (
+                          <button
+                            key={type}
+                            type="button"
+                            className={`type-btn sm ${selectedChunkValue.type === type ? 'active' : ''}`}
+                            style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
+                            onClick={() => setSelectedChunkType(type)}
+                          >
+                            <i className="dot" />
+                            {TYPE_META[type].label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="tab-actions">
+                        <button
+                          type="button"
+                          className="btn xs"
+                          onClick={() => waveApis.current.get(track.id)?.playChunk(selectedChunkValue.id)}
+                        >
+                          Play
+                        </button>
+                        <button type="button" className="btn xs" onClick={toggleChunkEnabled}>
+                          {selectedChunkValue.enabled ? 'Exclude' : 'Include'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn xs"
+                          onClick={mergeWithNext}
+                          disabled={track.chunks.findIndex((chunk) => chunk.id === selectedChunkValue.id) >= track.chunks.length - 1}
+                        >
+                          Merge
+                        </button>
+                        <button type="button" className="btn xs" onClick={addSelectedToOutput}>
+                          + Sequence
+                        </button>
+                        <button type="button" className="btn xs danger" onClick={deleteSelectedChunk}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -1131,7 +1196,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           <OutputPanel
             project={project}
             selectedItemId={selectedItemId}
-            previewJob={previewJob}
             onSelectItem={(itemId) => {
               setSelectedItemId(itemId)
               setSelectedChunk(null)
@@ -1139,26 +1203,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             onAuto={autoOutput}
             onClear={clearOutput}
             onReorder={reorderOutput}
-            onPreview={startPreview}
             onBuild={() => {
               setBuildJob(null)
               setBuildResult(null)
               setDialog({ kind: 'build' })
             }}
           />
-
-          {previewUrl && (
-            <div className="preview-bar">
-              <div className="preview-label">
-                <span>Preview</span>
-                <span className="muted">temporary render</span>
-              </div>
-              <audio key={previewUrl} src={previewUrl} controls autoPlay />
-              <button type="button" className="icon-btn" onClick={() => setPreviewUrl(null)} aria-label="Close preview">
-                ×
-              </button>
-            </div>
-          )}
         </main>
 
         <Inspector
@@ -1166,14 +1216,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           chunk={selectedChunkValue}
           chunkTrack={selectedTrack}
           item={selectedItem}
-          onType={(type) => {
-            if (selectedChunk) {
-              pushHistory(selectedChunk.trackId)
-              updateChunks(selectedChunk.trackId, (chunks) =>
-                chunks.map((chunk) => (chunk.id === selectedChunk.chunkId ? { ...chunk, type } : chunk)),
-              )
-            }
-          }}
+          onType={setSelectedChunkType}
           onBoundary={(side, value) => {
             if (selectedChunk) changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, value)
           }}
