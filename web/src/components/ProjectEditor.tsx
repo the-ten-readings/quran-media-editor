@@ -7,6 +7,7 @@ import type {
   Job,
   OutputItem,
   PeaksData,
+  PlayEndMode,
   Project,
   ToastMessage,
   Track,
@@ -71,7 +72,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [zooms, setZooms] = useState<Record<string, number | null>>({})
   const [speeds, setSpeeds] = useState<Record<string, number>>({})
   const [playingArea, setPlayingArea] = useState<{ trackId: string; start: number; end: number } | null>(null)
-  const [playEndMode, setPlayEndMode] = useState<'area' | 'fixed' | 'chunk' | 'track'>('area')
+  const [playEndMode, setPlayEndMode] = useState<PlayEndMode>('area')
   const [playFixedSeconds, setPlayFixedSeconds] = useState(1)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -929,25 +930,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     playheads.current[trackId] = time
   }
 
-  function playPlayingArea() {
-    if (!playingArea) return
-    const track = projectRef.current?.tracks.find((item) => item.id === playingArea.trackId)
-    if (!track) return
-    let end = playingArea.end
-    if (playEndMode === 'fixed') {
-      end = playingArea.end + playFixedSeconds
-    } else if (playEndMode === 'chunk') {
-      const chunk = track.chunks.find(
-        (item) => playingArea.end >= item.start - 0.001 && playingArea.end <= item.end + 0.001,
-      )
-      end = chunk?.end ?? playingArea.end
-    } else if (playEndMode === 'track') {
-      end = track.duration
-    }
-    end = Math.min(track.duration, Math.max(playingArea.start + 0.05, end))
-    waveApis.current.get(track.id)?.playRange(playingArea.start, end)
-  }
-
   function openProjectSetup() {
     setSelectedChunk(null)
     setSelectedIds(new Set())
@@ -1145,6 +1127,8 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     zoom={zooms[track.id] ?? null}
                     speed={speeds[track.id] ?? 1}
                     playingArea={playingArea?.trackId === track.id ? playingArea : null}
+                    playEndMode={playEndMode}
+                    playFixedSeconds={playFixedSeconds}
                     onZoom={(value) => setTrackZoom(track.id, value)}
                     onSpeedChange={(value) => setTrackSpeed(track.id, value)}
                     onSplit={() => splitTrackAtPlayhead(track.id)}
@@ -1161,6 +1145,9 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     onPlayingAreaChange={(area) =>
                       setPlayingArea(area ? { trackId: track.id, ...area } : null)
                     }
+                    onPlayEndModeChange={setPlayEndMode}
+                    onPlayFixedSecondsChange={setPlayFixedSeconds}
+                    onClearPlayingArea={() => setPlayingArea(null)}
                   />
                   {selectedChunk?.trackId === track.id && selectedChunkValue && (
                     <div className="track-actionbar">
@@ -1212,55 +1199,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                         </button>
                         <button type="button" className="btn xs danger" onClick={deleteSelectedChunk}>
                           Delete
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {playingArea?.trackId === track.id && (
-                    <div className="playing-bar">
-                      <div className="tab-id">
-                        <span className="playing-kicker">Playing area</span>
-                        <span className="tab-meta">
-                          {formatTime(playingArea.start, { ms: false })} –{' '}
-                          {formatTime(playingArea.end, { ms: false })}
-                        </span>
-                      </div>
-                      <label className="playing-end">
-                        <span>End of playing</span>
-                        <select
-                          value={playEndMode}
-                          onChange={(event) =>
-                            setPlayEndMode(event.target.value as 'area' | 'fixed' | 'chunk' | 'track')
-                          }
-                        >
-                          <option value="area">Selection end</option>
-                          <option value="fixed">Fixed time</option>
-                          <option value="chunk">Chunk end</option>
-                          <option value="track">Track end</option>
-                        </select>
-                      </label>
-                      {playEndMode === 'fixed' && (
-                        <label className="playing-fixed">
-                          <input
-                            type="number"
-                            min={0.1}
-                            max={60}
-                            step={0.25}
-                            value={playFixedSeconds}
-                            onChange={(event) =>
-                              setPlayFixedSeconds(clamp(Number(event.target.value) || 0.1, 0.1, 60))
-                            }
-                            aria-label="Fixed playback end in seconds after the selection"
-                          />
-                          <span>s after</span>
-                        </label>
-                      )}
-                      <div className="tab-actions">
-                        <button type="button" className="btn xs" onClick={playPlayingArea}>
-                          Play area
-                        </button>
-                        <button type="button" className="btn xs" onClick={() => setPlayingArea(null)}>
-                          Clear
                         </button>
                       </div>
                     </div>

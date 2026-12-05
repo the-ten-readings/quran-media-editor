@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin, { type Region } from 'wavesurfer.js/plugins/regions'
 import TimelinePlugin from 'wavesurfer.js/plugins/timeline'
-import type { Chunk, PeaksData, Track } from '../types'
+import type { Chunk, PeaksData, PlayEndMode, Track } from '../types'
 import { TYPE_META } from '../lib/theme'
 import { formatTime } from '../lib/format'
 import { useThemeMode } from '../lib/theme-mode'
@@ -26,6 +26,8 @@ interface Props {
   zoom: number | null
   speed: number
   playingArea: { start: number; end: number } | null
+  playEndMode: PlayEndMode
+  playFixedSeconds: number
   height?: number
   onSelectChunk: (chunkId: string) => void
   onBoundary: (chunkId: string, side: 'start' | 'end', value: number) => void
@@ -38,6 +40,9 @@ interface Props {
   onImport: () => void
   onSpeedChange: (speed: number) => void
   onPlayingAreaChange: (area: { start: number; end: number } | null) => void
+  onPlayEndModeChange: (mode: PlayEndMode) => void
+  onPlayFixedSecondsChange: (seconds: number) => void
+  onClearPlayingArea: () => void
 }
 
 const PLAYING_REGION_ID = '__playing_area__'
@@ -106,6 +111,8 @@ export function WaveformTrack({
   zoom,
   speed,
   playingArea,
+  playEndMode,
+  playFixedSeconds,
   height = 118,
   onSelectChunk,
   onBoundary,
@@ -118,6 +125,9 @@ export function WaveformTrack({
   onImport,
   onSpeedChange,
   onPlayingAreaChange,
+  onPlayEndModeChange,
+  onPlayFixedSecondsChange,
+  onClearPlayingArea,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const wsRef = useRef<WaveSurfer | null>(null)
@@ -133,6 +143,10 @@ export function WaveformTrack({
   const speedRef = useRef(speed)
   const selectionDragRef = useRef<{ start: number; current: number; pointerId: number } | null>(null)
   const suppressClickRef = useRef(0)
+  const playingAreaRef = useRef(playingArea)
+  const playEndModeRef = useRef(playEndMode)
+  const playFixedSecondsRef = useRef(playFixedSeconds)
+  const playbackGuardRef = useRef<{ start: number; end: number } | null>(null)
   const mode = useThemeMode()
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -163,6 +177,56 @@ export function WaveformTrack({
   chunksRef.current = chunks
   zoomRef.current = zoom
   speedRef.current = speed
+  playingAreaRef.current = playingArea
+  playEndModeRef.current = playEndMode
+  playFixedSecondsRef.current = playFixedSeconds
+
+  const resolveAreaEnd = (area: { start: number; end: number }) => {
+    const ws = wsRef.current
+    const duration = ws?.getDuration() || track.duration
+    let end = area.end
+    const endMode = playEndModeRef.current
+    if (endMode === 'fixed') {
+      end = area.end + playFixedSecondsRef.current
+    } else if (endMode === 'chunk') {
+      const chunk = chunksRef.current.find(
+        (item) => area.end >= item.start - 0.001 && area.end <= item.end + 0.001,
+      )
+      end = chunk?.end ?? area.end
+    } else if (endMode === 'track') {
+      end = duration
+    }
+    return Math.min(duration, Math.max(area.start + 0.05, end))
+  }
+
+  const playAreaPlayback = () => {
+    const ws = wsRef.current
+    const area = playingAreaRef.current
+    if (!ws || !area || area.end - area.start < 0.01) return
+    const end = resolveAreaEnd(area)
+    const current = ws.getCurrentTime()
+    const start = current >= area.start - 0.001 && current < end - 0.02 ? current : area.start
+    playbackGuardRef.current = { start: area.start, end }
+    void ws.play(start, end)
+  }
+
+  const togglePlay = () => {
+    const ws = wsRef.current
+    if (!ws) return
+    if (ws.isPlaying()) {
+      playbackGuardRef.current = null
+      ws.pause()
+      return
+    }
+    const area = playingAreaRef.current
+    if (area && area.end - area.start >= 0.01) {
+      playAreaPlayback()
+      return
+    }
+    playbackGuardRef.current = null
+    void ws.playPause()
+  }
+
   const geometryKey = `${track.id}|${selectedId}|${mode}|${chunks
     .map(
       (chunk, index) =>
@@ -212,6 +276,7 @@ export function WaveformTrack({
 
     const api: WaveformApi = {
       playRange: (start: number, end: number) => {
+        playbackGuardRef.current = { start, end }
         void ws.play(start, end)
       },
       playChunk: (chunkId: string) => {
@@ -225,9 +290,12 @@ export function WaveformTrack({
         setTime(value)
       },
       toggle: () => {
-        void ws.playPause()
+        togglePlay()
       },
-      pause: () => ws.pause(),
+      pause: () => {
+        playbackGuardRef.current = null
+        ws.pause()
+      },
     }
 
     ws.on('ready', () => {
@@ -240,10 +308,30 @@ export function WaveformTrack({
       setPlaying(true)
       callbacks.current.onPlayStart(track.id)
     })
-    ws.on('pause', () => setPlaying(false))
-    ws.on('finish', () => setPlaying(false))
+    ws.on('pause', () => {
+      playbackGuardRef.current = null
+      setPlaying(false)
+    })
+    ws.on('finish', () => {
+      playbackGuardRef.current = null
+      setPlaying(false)
+    })
     ws.on('timeupdate', (value) => {
       setTime(value)
+      const guard = playbackGuardRef.current
+      if (guard) {
+        if (value >= guard.end - 0.01) {
+          playbackGuardRef.current = null
+          ws.pause()
+          ws.setTime(guard.end)
+          setTime(guard.end)
+          return
+        }
+        if (value < guard.start - 0.05) {
+          ws.setTime(guard.start)
+          return
+        }
+      }
       if (performance.now() < externalSeekRef.current) return
       callbacks.current.onTime(track.id, value)
     })
@@ -416,9 +504,7 @@ export function WaveformTrack({
     }
 
     const onDoubleClick = () => {
-      const ws = wsRef.current
-      if (!ws) return
-      void ws.playPause()
+      togglePlay()
     }
 
     container.addEventListener('wheel', onWheel, { passive: false })
@@ -637,6 +723,7 @@ export function WaveformTrack({
   }, [playingArea, chunks, zoom, ready, track.duration])
 
   const hasChunks = chunks.length > 0
+  const hasPlayingArea = Boolean(playingArea && playingArea.end - playingArea.start >= 0.01)
 
   const zoomBy = (direction: -1 | 1) => {
     const ws = wsRef.current
@@ -654,12 +741,6 @@ export function WaveformTrack({
     onZoom(direction < 0 && next <= fit * 1.05 ? null : Math.min(next, 3000))
   }
 
-  const togglePlay = () => {
-    const ws = wsRef.current
-    if (!ws) return
-    void ws.playPause()
-  }
-
   return (
     <section className="track-panel" aria-label={`${track.role} track`}>
       <header className="track-head">
@@ -672,10 +753,16 @@ export function WaveformTrack({
           <span className="track-time">{formatTime(time)}</span>
           <button
             type="button"
-            className={`transport-btn ${playing ? 'active' : ''}`}
+            className={`transport-btn ${playing ? 'active' : ''} ${hasPlayingArea ? 'area' : ''}`}
             onClick={togglePlay}
-            aria-label={playing ? 'Pause timeline' : 'Play timeline'}
-            title={playing ? 'Pause (or double-click the timeline)' : 'Play (or double-click the timeline)'}
+            aria-label={playing ? 'Pause timeline' : hasPlayingArea ? 'Play playing area' : 'Play timeline'}
+            title={
+              playing
+                ? 'Pause (or double-click the timeline)'
+                : hasPlayingArea
+                  ? 'Play the playing area (or double-click the timeline)'
+                  : 'Play (or double-click the timeline)'
+            }
           >
             {playing ? (
               <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -688,6 +775,49 @@ export function WaveformTrack({
               </svg>
             )}
           </button>
+          {hasPlayingArea && playingArea && (
+            <div className="track-playing" title="Playing area for this timeline">
+              <span className="playing-range">
+                {formatTime(playingArea.start, { ms: false })}–{formatTime(playingArea.end, { ms: false })}
+              </span>
+              <select
+                value={playEndMode}
+                onChange={(event) => onPlayEndModeChange(event.target.value as PlayEndMode)}
+                aria-label={`${track.role} playing area end`}
+                title="Where the playing area stops"
+              >
+                <option value="area">Area end</option>
+                <option value="fixed">+ time</option>
+                <option value="chunk">Chunk end</option>
+                <option value="track">Track end</option>
+              </select>
+              {playEndMode === 'fixed' && (
+                <label className="playing-fixed" title="Seconds to keep playing after the area">
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={60}
+                    step={0.25}
+                    value={playFixedSeconds}
+                    onChange={(event) =>
+                      onPlayFixedSecondsChange(Math.min(60, Math.max(0.1, Number(event.target.value) || 0.1)))
+                    }
+                    aria-label="Seconds after the playing area"
+                  />
+                  <span>s</span>
+                </label>
+              )}
+              <button
+                type="button"
+                className="clear-playing"
+                onClick={onClearPlayingArea}
+                title="Clear playing area"
+                aria-label="Clear playing area"
+              >
+                ×
+              </button>
+            </div>
+          )}
           <div className="track-zoom" role="group" aria-label="Timeline zoom">
             <button type="button" onClick={() => zoomBy(-1)} title="Zoom out" aria-label="Zoom out">
               −
@@ -705,7 +835,6 @@ export function WaveformTrack({
             </button>
           </div>
           <label className="track-speed" title="Playback speed for this timeline">
-            <span>Speed</span>
             <select
               value={speed}
               onChange={(event) => onSpeedChange(Number(event.target.value))}
