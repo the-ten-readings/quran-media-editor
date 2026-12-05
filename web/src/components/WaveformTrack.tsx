@@ -225,6 +225,43 @@ export function WaveformTrack({
   const [ready, setReady] = useState(false)
   const [zoomDraft, setZoomDraft] = useState<string | null>(null)
   const [cutCheck, setCutCheck] = useState(false)
+  const [cutSeconds, setCutSeconds] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('riwaya:cutSeconds'))
+      return Number.isFinite(saved) && saved >= 0.5 && saved <= 60 ? saved : 5
+    } catch {
+      return 5
+    }
+  })
+  const cutSecondsRef = useRef(cutSeconds)
+  cutSecondsRef.current = cutSeconds
+
+  const saveZoom = (nextZoom: number | null) => {
+    try {
+      const key = `riwaya:zoom:${track.id}`
+      if (nextZoom && Number.isFinite(nextZoom) && nextZoom > 0) {
+        window.localStorage.setItem(key, String(nextZoom))
+      } else {
+        window.localStorage.removeItem(key)
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`riwaya:zoom:${track.id}`)
+      if (!raw) return
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed) && parsed > 0 && parsed !== zoomRef.current) {
+        targetZoomRef.current = parsed
+        callbacks.current.onZoom(parsed)
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [track.id])
 
   const callbacks = useRef({
     onSelectChunk,
@@ -666,6 +703,7 @@ export function WaveformTrack({
       const x = Math.max(0, Math.min(event.clientX - rect.left, rect.width))
       pendingAnchorRef.current = { time: timeAtX(event.clientX), x }
       targetZoomRef.current = nextZoom
+      saveZoom(nextZoom)
       callbacks.current.onZoom(nextZoom)
     }
 
@@ -990,6 +1028,7 @@ export function WaveformTrack({
     }
     const nextZoom = direction < 0 && next <= fit * 1.05 ? null : Math.min(next, 3000)
     targetZoomRef.current = nextZoom
+    saveZoom(nextZoom)
     onZoom(nextZoom)
   }
 
@@ -1023,8 +1062,9 @@ export function WaveformTrack({
     const ws = wsRef.current
     if (!ws) return
     const duration = ws.getDuration() || track.duration
-    const start = Math.max(0, boundary - 5)
-    const end = Math.min(duration, boundary + 5)
+    const halfWindow = cutSecondsRef.current
+    const start = Math.max(0, boundary - halfWindow)
+    const end = Math.min(duration, boundary + halfWindow)
     if (end - start < 0.05) return
     activeSplitterRef.current = boundary
     const width = ws.getWidth()
@@ -1047,7 +1087,8 @@ export function WaveformTrack({
     if (splitters.length === 0) return
     const current = ws.getCurrentTime()
     const active = activeSplitterRef.current
-    const anchor = active !== null && Math.abs(current - active) <= 5.5 ? active : current
+    const anchor =
+      active !== null && Math.abs(current - active) <= cutSecondsRef.current + 0.5 ? active : current
 
     let target = splitters[0]
     if (direction === 0) {
@@ -1112,6 +1153,7 @@ export function WaveformTrack({
       x: Math.max(0, Math.min(playheadX, ws.getWidth())),
     }
     targetZoomRef.current = nextZoom
+    saveZoom(nextZoom)
     onZoom(nextZoom)
   }
 
@@ -1228,6 +1270,8 @@ export function WaveformTrack({
               className="zoom-fit"
               onClick={() => {
                 setZoomDraft(null)
+                targetZoomRef.current = null
+                saveZoom(null)
                 onZoom(null)
               }}
               title="Fit the whole timeline"
@@ -1235,7 +1279,7 @@ export function WaveformTrack({
               Fit
             </button>
           </div>
-          <div className="track-zoom" role="group" aria-label="Splitter 10s check (±5s)">
+          <div className="track-zoom" role="group" aria-label={`Splitter check (±${cutSeconds}s)`}>
             <button
               type="button"
               disabled={!hasChunks || !ready}
@@ -1243,8 +1287,8 @@ export function WaveformTrack({
                 stepSplitterPreview(-1)
                 playButtonRef.current?.focus({ preventScroll: true })
               }}
-              title="Previous splitter (±5s)"
-              aria-label="Preview previous splitter (±5s)"
+              title={`Previous splitter (±${cutSeconds}s)`}
+              aria-label={`Preview previous splitter (±${cutSeconds}s)`}
             >
               ‹
             </button>
@@ -1262,17 +1306,38 @@ export function WaveformTrack({
                     }
                   : undefined
               }
-              title="Toggle ±5s splitter check mode (auto-plays ±5s when you adjust a cut)"
-              aria-label="Toggle ±5s splitter check mode"
+              title={`Toggle ±${cutSeconds}s splitter check mode (auto-plays ±${cutSeconds}s when you adjust a cut)`}
+              aria-label="Toggle splitter check mode"
             >
-              ±5s
+              ±
             </button>
+            <label className="playing-fixed" title="Seconds before and after the splitter">
+              <input
+                type="number"
+                min={0.5}
+                max={60}
+                step={0.5}
+                value={cutSeconds}
+                style={{ width: '3.8ch', minWidth: 0 }}
+                onChange={(event) => {
+                  const next = Math.min(60, Math.max(0.5, Number(event.target.value) || 0.5))
+                  setCutSeconds(next)
+                  try {
+                    window.localStorage.setItem('riwaya:cutSeconds', String(next))
+                  } catch {
+                    // ignore
+                  }
+                }}
+                aria-label="Splitter preview half-window in seconds"
+              />
+              <span>s</span>
+            </label>
             <button
               type="button"
               disabled={!hasChunks || !ready}
               onClick={() => stepSplitterPreview(0)}
-              title="Replay last splitter (±5s)"
-              aria-label="Replay last splitter (±5s)"
+              title={`Replay last splitter (±${cutSeconds}s)`}
+              aria-label={`Replay last splitter (±${cutSeconds}s)`}
             >
               <svg
                 viewBox="0 0 16 16"
@@ -1294,8 +1359,8 @@ export function WaveformTrack({
                 stepSplitterPreview(1)
                 playButtonRef.current?.focus({ preventScroll: true })
               }}
-              title="Next splitter (±5s)"
-              aria-label="Preview next splitter (±5s)"
+              title={`Next splitter (±${cutSeconds}s)`}
+              aria-label={`Preview next splitter (±${cutSeconds}s)`}
             >
               ›
             </button>
