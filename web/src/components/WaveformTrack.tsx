@@ -202,11 +202,15 @@ export function WaveformTrack({
   const playEndModeRef = useRef(playEndMode)
   const playFixedSecondsRef = useRef(playFixedSeconds)
   const playbackGuardRef = useRef<{ start: number; end: number } | null>(null)
+  const activeSplitterRef = useRef<number | null>(null)
+  const cutCheckRef = useRef(false)
+  const previewSplitterRef = useRef<(boundary: number) => void>(() => {})
   const mode = useThemeMode()
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [ready, setReady] = useState(false)
   const [zoomDraft, setZoomDraft] = useState<string | null>(null)
+  const [cutCheck, setCutCheck] = useState(false)
 
   const callbacks = useRef({
     onSelectChunk,
@@ -492,16 +496,24 @@ export function WaveformTrack({
       if (syncingRef.current) return
       const chunk = chunkMapRef.current.get(region.id)
       if (!chunk) return
+      let updatedBoundary: number | null = null
       if (side === 'start') {
+        updatedBoundary = region.start
         callbacks.current.onBoundary(region.id, 'start', region.start)
       } else if (side === 'end') {
+        updatedBoundary = region.end
         callbacks.current.onBoundary(region.id, 'end', region.end)
       } else {
         if (Math.abs(region.start - chunk.start) > 0.002) {
+          updatedBoundary = region.start
           callbacks.current.onBoundary(region.id, 'start', region.start)
         } else if (Math.abs(region.end - chunk.end) > 0.002) {
+          updatedBoundary = region.end
           callbacks.current.onBoundary(region.id, 'end', region.end)
         }
+      }
+      if (updatedBoundary !== null && cutCheckRef.current) {
+        previewSplitterRef.current(updatedBoundary)
       }
     })
 
@@ -692,7 +704,7 @@ export function WaveformTrack({
       const existing = new Map(
         regions
           .getRegions()
-          .filter((region) => chunkMapRef.current.has(region.id))
+          .filter((region) => region.id !== PLAYING_REGION_ID && !region.id.startsWith(SNAP_PREFIX))
           .map((region) => [region.id, region]),
       )
       currentChunks.forEach((chunk, index) => {
@@ -735,7 +747,11 @@ export function WaveformTrack({
           }
         }
       })
-      for (const region of existing.values()) region.remove()
+      for (const region of existing.values()) {
+        region.remove()
+        contentCacheRef.current.delete(region.id)
+        appliedLabelRef.current.delete(region.id)
+      }
     } finally {
       syncingRef.current = false
     }
@@ -915,6 +931,95 @@ export function WaveformTrack({
     onZoom(nextZoom)
   }
 
+  const getSplitterTimes = () => {
+    const ws = wsRef.current
+    const duration = ws?.getDuration() || track.duration
+    const points: number[] = []
+    for (const chunk of chunksRef.current) {
+      for (const value of [chunk.start, chunk.end]) {
+        if (value <= 0.05 || (duration > 0 && value >= duration - 0.05)) continue
+        if (!points.some((existing) => Math.abs(existing - value) < 0.02)) {
+          points.push(value)
+        }
+      }
+    }
+    points.sort((a, b) => a - b)
+    if (points.length === 0) {
+      for (const chunk of chunksRef.current) {
+        for (const value of [chunk.start, chunk.end]) {
+          if (!points.some((existing) => Math.abs(existing - value) < 0.02)) {
+            points.push(value)
+          }
+        }
+      }
+      points.sort((a, b) => a - b)
+    }
+    return points
+  }
+
+  const previewSplitterAt = (boundary: number) => {
+    const ws = wsRef.current
+    if (!ws) return
+    const duration = ws.getDuration() || track.duration
+    const start = Math.max(0, boundary - 5)
+    const end = Math.min(duration, boundary + 5)
+    if (end - start < 0.05) return
+    activeSplitterRef.current = boundary
+    const width = ws.getWidth()
+    const pxPerSec = measurePxPerSec(ws, duration)
+    if (width > 0 && pxPerSec > 0) {
+      ws.setScroll(Math.max(0, boundary * pxPerSec - width * 0.5))
+    }
+    playbackGuardRef.current = { start, end }
+    ws.setTime(start)
+    setTime(start)
+    callbacks.current.onTime(track.id, start)
+    void ws.play(start, end)
+  }
+  previewSplitterRef.current = previewSplitterAt
+
+  const stepSplitterPreview = (direction: -1 | 0 | 1) => {
+    const ws = wsRef.current
+    if (!ws) return
+    const splitters = getSplitterTimes()
+    if (splitters.length === 0) return
+    const current = ws.getCurrentTime()
+    const active = activeSplitterRef.current
+    const anchor = active !== null && Math.abs(current - active) <= 5.5 ? active : current
+
+    let target = splitters[0]
+    if (direction === 0) {
+      target = splitters.reduce((best, value) =>
+        Math.abs(value - anchor) < Math.abs(best - anchor) ? value : best,
+      )
+    } else if (direction > 0) {
+      target = splitters.find((value) => value > anchor + 0.02) ?? splitters[splitters.length - 1]
+    } else {
+      for (let i = splitters.length - 1; i >= 0; i--) {
+        if (splitters[i] < anchor - 0.02) {
+          target = splitters[i]
+          break
+        }
+      }
+    }
+    previewSplitterAt(target)
+  }
+
+  const toggleCutCheck = () => {
+    const next = !cutCheckRef.current
+    cutCheckRef.current = next
+    setCutCheck(next)
+    if (next) {
+      stepSplitterPreview(0)
+    } else {
+      const ws = wsRef.current
+      if (ws?.isPlaying()) {
+        playbackGuardRef.current = null
+        ws.pause()
+      }
+    }
+  }
+
   const pageBy = (direction: -1 | 1) => {
     const ws = wsRef.current
     if (!ws) return
@@ -1029,6 +1134,7 @@ export function WaveformTrack({
             </button>
             <input
               className="zoom-input"
+              style={{ width: '4.8ch', minWidth: 0 }}
               type="number"
               min={0}
               step={1}
@@ -1060,6 +1166,54 @@ export function WaveformTrack({
               title="Fit the whole timeline"
             >
               Fit
+            </button>
+          </div>
+          <div className="track-zoom" role="group" aria-label="Splitter 10s check (±5s)">
+            <button
+              type="button"
+              disabled={!hasChunks || !ready}
+              onClick={() => stepSplitterPreview(-1)}
+              title="Previous splitter (±5s)"
+              aria-label="Preview previous splitter (±5s)"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="zoom-fit"
+              disabled={!hasChunks || !ready}
+              onClick={toggleCutCheck}
+              aria-pressed={cutCheck}
+              style={
+                cutCheck
+                  ? {
+                      background: mode === 'dark' ? 'rgba(200, 145, 47, 0.24)' : 'rgba(156, 92, 43, 0.18)',
+                      color: mode === 'dark' ? '#f2f0ea' : '#1d1b17',
+                    }
+                  : undefined
+              }
+              title="Toggle ±5s splitter check mode (auto-plays ±5s when you adjust a cut)"
+              aria-label="Toggle ±5s splitter check mode"
+            >
+              ±5s
+            </button>
+            <button
+              type="button"
+              disabled={!hasChunks || !ready}
+              onClick={() => stepSplitterPreview(0)}
+              title="Replay nearest splitter (±5s)"
+              aria-label="Replay nearest splitter (±5s)"
+            >
+              ▶
+            </button>
+            <button
+              type="button"
+              disabled={!hasChunks || !ready}
+              onClick={() => stepSplitterPreview(1)}
+              title="Next splitter (±5s)"
+              aria-label="Preview next splitter (±5s)"
+            >
+              ›
             </button>
           </div>
           <div className="track-zoom track-pager" role="group" aria-label="Visible frame">
