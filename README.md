@@ -65,11 +65,11 @@ PORT=9000 DATA_DIR=/path/to/riwaya-data pnpm start
   the zoom alone. Each track keeps its own zoom; the readout in the track header snaps back
   to **Fit**.
 - Ctrl+drag across a timeline to select a playing area. Its start and end lines stay
-  visible on the waveform, and a bar under the track lets you play the area, clear it, and
-  choose where playback stops: the selection end, a fixed number of seconds after it, the
-  end of the chunk, or the end of the track.
-- Split lines near the selected playing start or end show a small snap button. Click it to
-  move that cut exactly onto the playing boundary.
+  visible on the waveform; drag either line to resize the playing area. A bar under the
+  track lets you play the area, clear it, and choose where playback stops: the selection
+  end, a fixed number of seconds after it, the end of the chunk, or the end of the track.
+- The nearest split line to the selected playing start or end shows a small snap button.
+  Click it to move that cut exactly onto the playing boundary.
 - Click a chunk to select it and seek to that point. The chunk action bar appears under
   the track: change its type, play it, exclude it, merge it, add it to the sequence or
   delete it.

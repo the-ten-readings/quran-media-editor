@@ -90,22 +90,10 @@ function buildRegionContent(chunk: Chunk, index: number, mode: 'dark' | 'light')
   return element
 }
 
-function buildPlayingAreaContent(mode: 'dark' | 'light') {
+function buildPlayingAreaStyles(mode: 'dark' | 'light') {
   const accent = mode === 'dark' ? '#c8912f' : '#9c5c2b'
   const fill = mode === 'dark' ? 'rgba(200, 145, 47, 0.17)' : 'rgba(156, 92, 43, 0.14)'
-  const element = document.createElement('div')
-  element.style.cssText =
-    `position:absolute;inset:0;box-sizing:border-box;pointer-events:none;background:${fill};` +
-    `border-left:2px solid ${accent};border-right:2px solid ${accent};` +
-    `box-shadow:inset 0 0 0 1px color-mix(in srgb, ${accent} 38%, transparent);`
-  for (const side of ['left', 'right'] as const) {
-    const grip = document.createElement('div')
-    grip.style.cssText =
-      `position:absolute;top:0;${side}:0;width:9px;height:5px;background:${accent};` +
-      `border-radius:${side === 'left' ? '0 0 3px 0' : '0 0 0 3px'};`
-    element.appendChild(grip)
-  }
-  return element
+  return { accent, fill }
 }
 
 export function WaveformTrack({
@@ -145,7 +133,6 @@ export function WaveformTrack({
   const speedRef = useRef(speed)
   const selectionDragRef = useRef<{ start: number; current: number; pointerId: number } | null>(null)
   const suppressClickRef = useRef(0)
-  const playingContentModeRef = useRef<'dark' | 'light' | null>(null)
   const mode = useThemeMode()
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -283,6 +270,13 @@ export function WaveformTrack({
       region.play(true)
     })
     regions.on('region-updated', (region: Region, side?: 'start' | 'end') => {
+      if (region.id === PLAYING_REGION_ID) {
+        callbacks.current.onPlayingAreaChange({
+          start: Math.min(region.start, region.end),
+          end: Math.max(region.start, region.end),
+        })
+        return
+      }
       if (syncingRef.current) return
       const chunk = chunkMapRef.current.get(region.id)
       if (!chunk) return
@@ -521,30 +515,42 @@ export function WaveformTrack({
     const existing = regions.getRegions().find((region) => region.id === PLAYING_REGION_ID)
     if (!playingArea || playingArea.end - playingArea.start < 0.01) {
       existing?.remove()
-      playingContentModeRef.current = null
       return
     }
-    const needsContent = playingContentModeRef.current !== mode
-    const content = needsContent ? buildPlayingAreaContent(mode) : undefined
-    if (existing) {
-      existing.setOptions({
-        start: playingArea.start,
-        end: playingArea.end,
-        color: 'transparent',
-        ...(content ? { content } : {}),
-      })
-    } else {
+
+    const { accent, fill } = buildPlayingAreaStyles(mode)
+    const region =
+      existing ??
       regions.addRegion({
         id: PLAYING_REGION_ID,
         start: playingArea.start,
         end: playingArea.end,
         color: 'transparent',
         drag: false,
-        resize: false,
-        content: content ?? buildPlayingAreaContent(mode),
+        resize: true,
       })
+    region.setOptions({
+      start: playingArea.start,
+      end: playingArea.end,
+      color: 'transparent',
+      drag: false,
+      resize: true,
+    })
+
+    const element = region.element
+    if (!element) return
+    element.style.background = fill
+    element.style.borderLeft = `2px solid ${accent}`
+    element.style.borderRight = `2px solid ${accent}`
+    element.style.boxShadow = `inset 0 0 0 1px ${accent}59`
+    element.style.boxSizing = 'border-box'
+    element.style.pointerEvents = 'none'
+    element.style.zIndex = '4'
+    element.style.cursor = 'default'
+    element.style.borderRadius = '0'
+    for (const handle of element.querySelectorAll<HTMLElement>('[part*="region-handle"]')) {
+      handle.style.pointerEvents = 'auto'
     }
-    if (needsContent) playingContentModeRef.current = mode
   }, [playingArea?.start, playingArea?.end, ready, mode])
 
   useEffect(() => {
@@ -567,48 +573,65 @@ export function WaveformTrack({
       { time: playingArea.start, label: 'start' },
       { time: playingArea.end, label: 'end' },
     ]
+    const boundaries: Array<{ chunk: Chunk; side: 'start' | 'end'; time: number }> = []
     const seen = new Set<string>()
 
     for (const chunk of chunks) {
-      const sides: Array<{ side: 'start' | 'end'; time: number }> = [
-        { side: 'start', time: chunk.start },
-        { side: 'end', time: chunk.end },
-      ]
-      for (const { side, time } of sides) {
+      for (const side of ['start', 'end'] as const) {
+        const time = chunk[side]
         const key = time.toFixed(3)
         if (seen.has(key)) continue
         seen.add(key)
-        const nearest = targets.reduce((best, target) =>
-          Math.abs(target.time - time) < Math.abs(best.time - time) ? target : best,
-        )
-        const distance = Math.abs(nearest.time - time)
-        if (distance > threshold || distance < 0.005) continue
-
-        const wrapper = document.createElement('div')
-        wrapper.style.cssText =
-          'position:absolute;left:0;top:3px;transform:translateX(-50%);pointer-events:auto;z-index:6;'
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'snap-btn'
-        button.textContent = nearest.time < time ? '← snap' : 'snap →'
-        button.title = `Move this split to the playing ${nearest.label} line`
-        button.addEventListener('pointerdown', (event) => event.stopPropagation())
-        button.addEventListener('click', (event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          callbacks.current.onBoundary(chunk.id, side, nearest.time)
-        })
-        wrapper.appendChild(button)
-        regions.addRegion({
-          id: `${SNAP_PREFIX}${key}`,
-          start: time,
-          end: time,
-          color: 'transparent',
-          drag: false,
-          resize: false,
-          content: wrapper,
-        })
+        boundaries.push({ chunk, side, time })
       }
+    }
+
+    const nearest = new Map<
+      string,
+      { chunk: Chunk; side: 'start' | 'end'; time: number; target: (typeof targets)[number]; distance: number }
+    >()
+    for (const target of targets) {
+      for (const boundary of boundaries) {
+        const distance = Math.abs(boundary.time - target.time)
+        if (distance > threshold || distance < 0.005) continue
+        const key = boundary.time.toFixed(3)
+        const current = nearest.get(key)
+        if (!current || distance < current.distance) {
+          nearest.set(key, { ...boundary, target, distance })
+        }
+      }
+    }
+
+    for (const candidate of nearest.values()) {
+      const marker = regions.addRegion({
+        id: `${SNAP_PREFIX}${candidate.time.toFixed(3)}`,
+        start: candidate.time,
+        end: candidate.time,
+        color: 'transparent',
+        drag: false,
+        resize: false,
+      })
+      const element = marker.element
+      if (!element) continue
+      element.style.pointerEvents = 'none'
+      element.style.zIndex = '6'
+
+      const wrapper = document.createElement('div')
+      wrapper.style.cssText =
+        'position:absolute;left:0;top:3px;transform:translateX(-50%);pointer-events:auto;z-index:1;'
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'snap-btn'
+      button.textContent = candidate.target.time < candidate.time ? '← snap' : 'snap →'
+      button.title = `Move this split to the playing ${candidate.target.label} line`
+      button.addEventListener('pointerdown', (event) => event.stopPropagation())
+      button.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        callbacks.current.onBoundary(candidate.chunk.id, candidate.side, candidate.target.time)
+      })
+      wrapper.appendChild(button)
+      element.appendChild(wrapper)
     }
     return clearSnapMarkers
   }, [playingArea, chunks, zoom, ready, track.duration])
