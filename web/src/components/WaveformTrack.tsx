@@ -245,12 +245,14 @@ export function WaveformTrack({
     const area = playingAreaRef.current
     const hasArea = area !== null && area.end - area.start >= 0.01
     const current = Math.max(0, Math.min(ws.getCurrentTime(), duration))
-    const start = area && hasArea
-      ? current >= area.start - 0.001 && current < area.end - 0.02
-        ? current
-        : area.start
-      : current
     const endMode = playEndModeRef.current
+    const start = endMode === 'fixed'
+      ? current
+      : area && hasArea
+        ? current >= area.start - 0.001 && current < area.end - 0.02
+          ? current
+          : area.start
+        : current
     let end = duration
     if (endMode === 'fixed') {
       end = start + playFixedSecondsRef.current
