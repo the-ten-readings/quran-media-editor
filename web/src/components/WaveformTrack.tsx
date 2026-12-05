@@ -24,6 +24,8 @@ interface Props {
   selectedId: string | null
   activePlayTrack: string | null
   zoom: number | null
+  speed: number
+  playingArea: { start: number; end: number } | null
   height?: number
   onSelectChunk: (chunkId: string) => void
   onBoundary: (chunkId: string, side: 'start' | 'end', value: number) => void
@@ -32,8 +34,15 @@ interface Props {
   onTime: (trackId: string, time: number) => void
   onZoom: (zoom: number | null) => void
   onSplit: () => void
+  onSplitAt: (time: number) => void
   onImport: () => void
+  onSpeedChange: (speed: number) => void
+  onPlayingAreaChange: (area: { start: number; end: number } | null) => void
 }
+
+const PLAYING_REGION_ID = '__playing_area__'
+const SNAP_PREFIX = '__snap__'
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 
 const WAVE_COLORS = {
   dark: { wave: '#3b3a3f', progress: '#c8912f', cursor: '#f2f0ea' },
@@ -81,6 +90,24 @@ function buildRegionContent(chunk: Chunk, index: number, mode: 'dark' | 'light')
   return element
 }
 
+function buildPlayingAreaContent(mode: 'dark' | 'light') {
+  const accent = mode === 'dark' ? '#c8912f' : '#9c5c2b'
+  const fill = mode === 'dark' ? 'rgba(200, 145, 47, 0.17)' : 'rgba(156, 92, 43, 0.14)'
+  const element = document.createElement('div')
+  element.style.cssText =
+    `position:absolute;inset:0;box-sizing:border-box;pointer-events:none;background:${fill};` +
+    `border-left:2px solid ${accent};border-right:2px solid ${accent};` +
+    `box-shadow:inset 0 0 0 1px color-mix(in srgb, ${accent} 38%, transparent);`
+  for (const side of ['left', 'right'] as const) {
+    const grip = document.createElement('div')
+    grip.style.cssText =
+      `position:absolute;top:0;${side}:0;width:9px;height:5px;background:${accent};` +
+      `border-radius:${side === 'left' ? '0 0 3px 0' : '0 0 0 3px'};`
+    element.appendChild(grip)
+  }
+  return element
+}
+
 export function WaveformTrack({
   track,
   peaks,
@@ -89,6 +116,8 @@ export function WaveformTrack({
   selectedId,
   activePlayTrack,
   zoom,
+  speed,
+  playingArea,
   height = 118,
   onSelectChunk,
   onBoundary,
@@ -97,7 +126,10 @@ export function WaveformTrack({
   onTime,
   onZoom,
   onSplit,
+  onSplitAt,
   onImport,
+  onSpeedChange,
+  onPlayingAreaChange,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const wsRef = useRef<WaveSurfer | null>(null)
@@ -110,17 +142,40 @@ export function WaveformTrack({
   const pendingAnchorRef = useRef<{ time: number; x: number } | null>(null)
   const contentCacheRef = useRef(new Map<string, { key: string; el: HTMLElement }>())
   const appliedLabelRef = useRef(new Map<string, string>())
+  const speedRef = useRef(speed)
+  const selectionDragRef = useRef<{ start: number; current: number; pointerId: number } | null>(null)
+  const suppressClickRef = useRef(0)
+  const playingContentModeRef = useRef<'dark' | 'light' | null>(null)
   const mode = useThemeMode()
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [ready, setReady] = useState(false)
 
-  const callbacks = useRef({ onSelectChunk, onBoundary, onPlayStart, onApi, onTime, onZoom })
-  callbacks.current = { onSelectChunk, onBoundary, onPlayStart, onApi, onTime, onZoom }
+  const callbacks = useRef({
+    onSelectChunk,
+    onBoundary,
+    onPlayStart,
+    onApi,
+    onTime,
+    onZoom,
+    onSplitAt,
+    onPlayingAreaChange,
+  })
+  callbacks.current = {
+    onSelectChunk,
+    onBoundary,
+    onPlayStart,
+    onApi,
+    onTime,
+    onZoom,
+    onSplitAt,
+    onPlayingAreaChange,
+  }
 
   chunkMapRef.current = new Map(chunks.map((chunk) => [chunk.id, chunk]))
   chunksRef.current = chunks
   zoomRef.current = zoom
+  speedRef.current = speed
   const geometryKey = `${track.id}|${selectedId}|${mode}|${chunks
     .map(
       (chunk, index) =>
@@ -146,6 +201,7 @@ export function WaveformTrack({
       normalize: false,
       fillParent: true,
       minPxPerSec: zoomRef.current ?? 0,
+      audioRate: speedRef.current,
       autoScroll: true,
       autoCenter: true,
       dragToSeek: true,
@@ -190,6 +246,7 @@ export function WaveformTrack({
     ws.on('ready', () => {
       setReady(true)
       ws.zoom(zoomRef.current ?? 0)
+      ws.setPlaybackRate(speedRef.current)
       callbacks.current.onApi(track.id, api)
     })
     ws.on('play', () => {
@@ -208,6 +265,7 @@ export function WaveformTrack({
     })
 
     regions.on('region-clicked', (region: Region, event: MouseEvent) => {
+      if (!chunkMapRef.current.has(region.id)) return
       event.stopPropagation()
       callbacks.current.onSelectChunk(region.id)
       const rect = region.element?.getBoundingClientRect()
@@ -220,6 +278,7 @@ export function WaveformTrack({
       }
     })
     regions.on('region-double-clicked', (region: Region, event: MouseEvent) => {
+      if (!chunkMapRef.current.has(region.id)) return
       event.stopPropagation()
       region.play(true)
     })
@@ -275,8 +334,19 @@ export function WaveformTrack({
     const container = containerRef.current
     if (!container || !ready) return
 
+    const timeAtX = (clientX: number) => {
+      const ws = wsRef.current
+      if (!ws) return 0
+      const rect = container.getBoundingClientRect()
+      const duration = ws.getDuration() || track.duration
+      const width = ws.getWidth() || rect.width
+      const x = Math.max(0, Math.min(clientX - rect.left, rect.width))
+      const pxPerSec = zoomRef.current && zoomRef.current > 0 ? zoomRef.current : width / Math.max(duration, 0.001)
+      return Math.max(0, Math.min(duration, (ws.getScroll() + x) / Math.max(pxPerSec, 0.001)))
+    }
+
     const onWheel = (event: WheelEvent) => {
-      if (event.shiftKey) return
+      if (!event.ctrlKey) return
       const ws = wsRef.current
       if (!ws) return
       event.preventDefault()
@@ -295,6 +365,62 @@ export function WaveformTrack({
       callbacks.current.onZoom(next === 0 ? null : next)
     }
 
+    const onPointerDown = (event: PointerEvent) => {
+      if (!event.ctrlKey || event.button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      const value = timeAtX(event.clientX)
+      selectionDragRef.current = { start: value, current: value, pointerId: event.pointerId }
+      suppressClickRef.current = performance.now() + 350
+      try {
+        container.setPointerCapture(event.pointerId)
+      } catch {
+        // ignore unsupported capture
+      }
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = selectionDragRef.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      event.preventDefault()
+      event.stopPropagation()
+      const value = timeAtX(event.clientX)
+      if (Math.abs(value - drag.start) < 0.02 && Math.abs(drag.current - drag.start) < 0.02) return
+      drag.current = value
+      callbacks.current.onPlayingAreaChange({
+        start: Math.min(drag.start, drag.current),
+        end: Math.max(drag.start, drag.current),
+      })
+    }
+
+    const onPointerUp = (event: PointerEvent) => {
+      const drag = selectionDragRef.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      selectionDragRef.current = null
+      try {
+        container.releasePointerCapture(event.pointerId)
+      } catch {
+        // ignore
+      }
+      const start = Math.min(drag.start, drag.current)
+      const end = Math.max(drag.start, drag.current)
+      if (end - start < 0.02) return
+      callbacks.current.onPlayingAreaChange({ start, end })
+    }
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (performance.now() > suppressClickRef.current) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
+    const onDoubleClickCapture = (event: MouseEvent) => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      callbacks.current.onSplitAt(timeAtX(event.clientX))
+    }
+
     const onDoubleClick = () => {
       const ws = wsRef.current
       if (!ws) return
@@ -302,9 +428,21 @@ export function WaveformTrack({
     }
 
     container.addEventListener('wheel', onWheel, { passive: false })
+    container.addEventListener('pointerdown', onPointerDown, true)
+    container.addEventListener('pointermove', onPointerMove, true)
+    container.addEventListener('pointerup', onPointerUp, true)
+    container.addEventListener('pointercancel', onPointerUp, true)
+    container.addEventListener('click', onClickCapture, true)
+    container.addEventListener('dblclick', onDoubleClickCapture, true)
     container.addEventListener('dblclick', onDoubleClick)
     return () => {
       container.removeEventListener('wheel', onWheel)
+      container.removeEventListener('pointerdown', onPointerDown, true)
+      container.removeEventListener('pointermove', onPointerMove, true)
+      container.removeEventListener('pointerup', onPointerUp, true)
+      container.removeEventListener('pointercancel', onPointerUp, true)
+      container.removeEventListener('click', onClickCapture, true)
+      container.removeEventListener('dblclick', onDoubleClickCapture, true)
       container.removeEventListener('dblclick', onDoubleClick)
     }
   }, [ready, track.duration])
@@ -323,7 +461,12 @@ export function WaveformTrack({
     syncingRef.current = true
     try {
       const currentChunks = chunksRef.current
-      const existing = new Map(regions.getRegions().map((region) => [region.id, region]))
+      const existing = new Map(
+        regions
+          .getRegions()
+          .filter((region) => chunkMapRef.current.has(region.id))
+          .map((region) => [region.id, region]),
+      )
       currentChunks.forEach((chunk, index) => {
         const meta = TYPE_META[chunk.type]
         const selected = chunk.id === selectedId
@@ -365,6 +508,110 @@ export function WaveformTrack({
       syncingRef.current = false
     }
   }, [geometryKey, ready, mode])
+
+  useEffect(() => {
+    const ws = wsRef.current
+    if (!ws || !ready) return
+    ws.setPlaybackRate(speed)
+  }, [speed, ready])
+
+  useEffect(() => {
+    const regions = regionsRef.current
+    if (!regions || !ready) return
+    const existing = regions.getRegions().find((region) => region.id === PLAYING_REGION_ID)
+    if (!playingArea || playingArea.end - playingArea.start < 0.01) {
+      existing?.remove()
+      playingContentModeRef.current = null
+      return
+    }
+    const needsContent = playingContentModeRef.current !== mode
+    const content = needsContent ? buildPlayingAreaContent(mode) : undefined
+    if (existing) {
+      existing.setOptions({
+        start: playingArea.start,
+        end: playingArea.end,
+        color: 'transparent',
+        ...(content ? { content } : {}),
+      })
+    } else {
+      regions.addRegion({
+        id: PLAYING_REGION_ID,
+        start: playingArea.start,
+        end: playingArea.end,
+        color: 'transparent',
+        drag: false,
+        resize: false,
+        content: content ?? buildPlayingAreaContent(mode),
+      })
+    }
+    if (needsContent) playingContentModeRef.current = mode
+  }, [playingArea?.start, playingArea?.end, ready, mode])
+
+  useEffect(() => {
+    const regions = regionsRef.current
+    if (!regions || !ready) return
+    const clearSnapMarkers = () => {
+      for (const region of regions.getRegions()) {
+        if (region.id.startsWith(SNAP_PREFIX)) region.remove()
+      }
+    }
+    clearSnapMarkers()
+    if (!playingArea || playingArea.end - playingArea.start < 0.02) return clearSnapMarkers
+
+    const ws = wsRef.current
+    const duration = ws?.getDuration() || track.duration
+    const width = ws?.getWidth() || 800
+    const pxPerSec = zoom && zoom > 0 ? zoom : width / Math.max(duration, 0.001)
+    const threshold = Math.max(0.08, 34 / Math.max(pxPerSec, 0.001))
+    const targets = [
+      { time: playingArea.start, label: 'start' },
+      { time: playingArea.end, label: 'end' },
+    ]
+    const seen = new Set<string>()
+
+    for (const chunk of chunks) {
+      const sides: Array<{ side: 'start' | 'end'; time: number }> = [
+        { side: 'start', time: chunk.start },
+        { side: 'end', time: chunk.end },
+      ]
+      for (const { side, time } of sides) {
+        const key = time.toFixed(3)
+        if (seen.has(key)) continue
+        seen.add(key)
+        const nearest = targets.reduce((best, target) =>
+          Math.abs(target.time - time) < Math.abs(best.time - time) ? target : best,
+        )
+        const distance = Math.abs(nearest.time - time)
+        if (distance > threshold || distance < 0.005) continue
+
+        const wrapper = document.createElement('div')
+        wrapper.style.cssText =
+          'position:absolute;left:0;top:3px;transform:translateX(-50%);pointer-events:auto;z-index:6;'
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'snap-btn'
+        button.textContent = nearest.time < time ? '← snap' : 'snap →'
+        button.title = `Move this split to the playing ${nearest.label} line`
+        button.addEventListener('pointerdown', (event) => event.stopPropagation())
+        button.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          callbacks.current.onBoundary(chunk.id, side, nearest.time)
+        })
+        wrapper.appendChild(button)
+        regions.addRegion({
+          id: `${SNAP_PREFIX}${key}`,
+          start: time,
+          end: time,
+          color: 'transparent',
+          drag: false,
+          resize: false,
+          content: wrapper,
+        })
+      }
+    }
+    return clearSnapMarkers
+  }, [playingArea, chunks, zoom, ready, track.duration])
 
   const hasChunks = chunks.length > 0
 
@@ -434,6 +681,20 @@ export function WaveformTrack({
               +
             </button>
           </div>
+          <label className="track-speed" title="Playback speed for this timeline">
+            <span>Speed</span>
+            <select
+              value={speed}
+              onChange={(event) => onSpeedChange(Number(event.target.value))}
+              aria-label={`${track.role} playback speed`}
+            >
+              {SPEED_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {option}×
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="button" className="btn xs" onClick={onSplit} title="Split the chunk under the playhead">
             Split
           </button>
@@ -461,7 +722,7 @@ export function WaveformTrack({
         <span>{track.channels} ch</span>
         <span>{track.codec}</span>
         <span>{chunks.length} chunks</span>
-        <span className="wheel-hint">scroll to zoom · dbl-click ruler to play</span>
+        <span className="wheel-hint">Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Ctrl+dbl-click to split</span>
         <span className="track-filename" title={track.filename}>
           {track.filename}
         </span>

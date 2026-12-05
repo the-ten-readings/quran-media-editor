@@ -12,6 +12,10 @@ interface Props {
   onClear: () => void
   onReorder: (from: number, to: number) => void
   onBuild: () => void
+  onItemChange: (patch: Partial<OutputItem>) => void
+  onItemRemove: () => void
+  onItemMove: (direction: -1 | 1) => void
+  onItemOpenChunk: () => void
 }
 
 interface Segment {
@@ -57,6 +61,10 @@ export function OutputPanel({
   onClear,
   onReorder,
   onBuild,
+  onItemChange,
+  onItemRemove,
+  onItemMove,
+  onItemOpenChunk,
 }: Props) {
   const items = project.output.items
   const [dragFrom, setDragFrom] = useState<number | null>(null)
@@ -260,6 +268,8 @@ export function OutputPanel({
   const activeTrack = activeSegment
     ? project.tracks.find((track) => track.id === activeSegment.item.trackId)
     : null
+  const selectedItem = selectedItemId ? items.find((item) => item.id === selectedItemId) ?? null : null
+  const selectedIndex = selectedItem ? items.findIndex((item) => item.id === selectedItem.id) : -1
   const scaleTicks = total > 0 ? [0, 0.25, 0.5, 0.75, 1] : []
 
   return (
@@ -495,6 +505,64 @@ export function OutputPanel({
             <span>Drag a chunk to reorder the result.</span>
             <span className="muted">Click the lane to seek.</span>
           </div>
+
+          {selectedItem && (
+            <div className="program-actionbar">
+              <div className="tab-id">
+                <span className="tab-index">{selectedIndex + 1}</span>
+                <span className="tab-meta">
+                  {TYPE_META[selectedItem.type].label} · {formatTime(selectedItem.start, { ms: false })} –{' '}
+                  {formatTime(selectedItem.end, { ms: false })}
+                </span>
+              </div>
+              <div className="tab-types">
+                {TYPE_ORDER.map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    className={`type-btn sm ${selectedItem.type === type ? 'active' : ''}`}
+                    style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
+                    onClick={() => onItemChange({ type })}
+                  >
+                    <i className="dot" />
+                    {TYPE_META[type].label}
+                  </button>
+                ))}
+              </div>
+              <div className="tab-actions">
+                <button
+                  type="button"
+                  className="btn xs"
+                  onClick={() => onItemMove(-1)}
+                  disabled={selectedIndex <= 0}
+                >
+                  ← Earlier
+                </button>
+                <button
+                  type="button"
+                  className="btn xs"
+                  onClick={() => onItemMove(1)}
+                  disabled={selectedIndex >= items.length - 1}
+                >
+                  Later →
+                </button>
+                <button
+                  type="button"
+                  className={`btn xs ${selectedItem.fit ? 'active' : ''}`}
+                  onClick={() => onItemChange({ fit: !selectedItem.fit })}
+                  title="Fit this replacement to its slot"
+                >
+                  {selectedItem.fit ? 'Fit on' : 'Fit'}
+                </button>
+                <button type="button" className="btn xs" onClick={onItemOpenChunk}>
+                  Open chunk
+                </button>
+                <button type="button" className="btn xs danger" onClick={onItemRemove}>
+                  Remove
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

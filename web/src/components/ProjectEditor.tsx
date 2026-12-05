@@ -69,15 +69,16 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
   const [activePlayTrack, setActivePlayTrack] = useState<string | null>(null)
   const [zooms, setZooms] = useState<Record<string, number | null>>({})
-  const [syncPlayheads, setSyncPlayheads] = useState(false)
+  const [speeds, setSpeeds] = useState<Record<string, number>>({})
+  const [playingArea, setPlayingArea] = useState<{ trackId: string; start: number; end: number } | null>(null)
+  const [playEndMode, setPlayEndMode] = useState<'area' | 'fixed' | 'chunk' | 'track'>('area')
+  const [playFixedSeconds, setPlayFixedSeconds] = useState(1)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [nameDraft, setNameDraft] = useState('')
 
   const [buildJob, setBuildJob] = useState<Job | null>(null)
   const [buildResult, setBuildResult] = useState<Build[] | null>(null)
-  const syncRef = useRef(false)
-  syncRef.current = syncPlayheads
 
   const toastCounter = useRef(0)
   const waveApis = useRef(new Map<string, WaveformApi>())
@@ -174,6 +175,13 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
       setSelectedItemId(null)
     }
   }, [project, selectedItemId])
+
+  useEffect(() => {
+    if (!playingArea) return
+    if (!project?.tracks.some((track) => track.id === playingArea.trackId)) {
+      setPlayingArea(null)
+    }
+  }, [project, playingArea])
 
   const activeTrack = project?.tracks.find((track) => track.id === activeTrackId) ?? null
   const selectedTrack = project?.tracks.find((track) => track.id === selectedChunk?.trackId) ?? null
@@ -913,28 +921,40 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     setZooms((current) => ({ ...current, [trackId]: value }))
   }
 
-  function handleTrackTime(trackId: string, time: number) {
-    playheads.current[trackId] = time
-    if (!syncRef.current) return
-    for (const [id, apiValue] of waveApis.current) {
-      if (id === trackId) continue
-      apiValue.setTime(time)
-      playheads.current[id] = time
-    }
+  function setTrackSpeed(trackId: string, value: number) {
+    setSpeeds((current) => ({ ...current, [trackId]: value }))
   }
 
-  function handleSyncChange(checked: boolean) {
-    setSyncPlayheads(checked)
-    if (!checked) return
-    const from = activePlayTrack ?? selectedChunk?.trackId ?? project?.tracks[0]?.id
-    if (!from) return
-    const time = playheads.current[from]
-    if (time == null) return
-    for (const [id, apiValue] of waveApis.current) {
-      if (id === from) continue
-      apiValue.setTime(time)
-      playheads.current[id] = time
+  function handleTrackTime(trackId: string, time: number) {
+    playheads.current[trackId] = time
+  }
+
+  function playPlayingArea() {
+    if (!playingArea) return
+    const track = projectRef.current?.tracks.find((item) => item.id === playingArea.trackId)
+    if (!track) return
+    let end = playingArea.end
+    if (playEndMode === 'fixed') {
+      end = playingArea.end + playFixedSeconds
+    } else if (playEndMode === 'chunk') {
+      const chunk = track.chunks.find(
+        (item) => playingArea.end >= item.start - 0.001 && playingArea.end <= item.end + 0.001,
+      )
+      end = chunk?.end ?? playingArea.end
+    } else if (playEndMode === 'track') {
+      end = track.duration
     }
+    end = Math.min(track.duration, Math.max(playingArea.start + 0.05, end))
+    waveApis.current.get(track.id)?.playRange(playingArea.start, end)
+  }
+
+  function openProjectSetup() {
+    setSelectedChunk(null)
+    setSelectedIds(new Set())
+    setSelectedItemId(null)
+    window.setTimeout(() => {
+      document.querySelector('.inspector')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 0)
   }
 
   function splitTrackAtPlayhead(trackId: string) {
@@ -1017,6 +1037,14 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           <button
             type="button"
             className="btn sm"
+            onClick={openProjectSetup}
+            title="Open project setup"
+          >
+            Setup
+          </button>
+          <button
+            type="button"
+            className="btn sm"
             onClick={scrollToResult}
             disabled={!project.output.items.length}
             title="Jump to the result timeline"
@@ -1069,16 +1097,9 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
         <main className="editor-main">
           <div className="editor-toolbar">
             <div className="toolbar-left">
-              <label className="check-inline sync-toggle">
-                <input
-                  type="checkbox"
-                  checked={syncPlayheads}
-                  onChange={(event) => handleSyncChange(event.target.checked)}
-                />
-                Sync playheads
-              </label>
               <span className="hint toolbar-hint">
-                Scroll a timeline to zoom it. Drag a chunk edge to cut. Double-click a chunk to audition.
+                Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Ctrl+double-click to split · drag a chunk
+                edge to cut.
               </span>
             </div>
             <div className="type-legend" aria-label="Chunk type colors">
@@ -1122,8 +1143,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     selectedId={selectedChunk?.trackId === track.id ? selectedChunk.chunkId : null}
                     activePlayTrack={activePlayTrack}
                     zoom={zooms[track.id] ?? null}
+                    speed={speeds[track.id] ?? 1}
+                    playingArea={playingArea?.trackId === track.id ? playingArea : null}
                     onZoom={(value) => setTrackZoom(track.id, value)}
+                    onSpeedChange={(value) => setTrackSpeed(track.id, value)}
                     onSplit={() => splitTrackAtPlayhead(track.id)}
+                    onSplitAt={(time) => splitAt(track.id, time)}
                     onImport={() => setDialog({ kind: 'split', trackId: track.id })}
                     onSelectChunk={(chunkId) => activateChunk(track.id, chunkId, false)}
                     onBoundary={(chunkId, side, value) => changeBoundary(track.id, chunkId, side, value)}
@@ -1133,6 +1158,9 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                       else waveApis.current.delete(trackId)
                     }}
                     onTime={handleTrackTime}
+                    onPlayingAreaChange={(area) =>
+                      setPlayingArea(area ? { trackId: track.id, ...area } : null)
+                    }
                   />
                   {selectedChunk?.trackId === track.id && selectedChunkValue && (
                     <div className="track-actionbar">
@@ -1188,6 +1216,55 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                       </div>
                     </div>
                   )}
+                  {playingArea?.trackId === track.id && (
+                    <div className="playing-bar">
+                      <div className="tab-id">
+                        <span className="playing-kicker">Playing area</span>
+                        <span className="tab-meta">
+                          {formatTime(playingArea.start, { ms: false })} –{' '}
+                          {formatTime(playingArea.end, { ms: false })}
+                        </span>
+                      </div>
+                      <label className="playing-end">
+                        <span>End of playing</span>
+                        <select
+                          value={playEndMode}
+                          onChange={(event) =>
+                            setPlayEndMode(event.target.value as 'area' | 'fixed' | 'chunk' | 'track')
+                          }
+                        >
+                          <option value="area">Selection end</option>
+                          <option value="fixed">Fixed time</option>
+                          <option value="chunk">Chunk end</option>
+                          <option value="track">Track end</option>
+                        </select>
+                      </label>
+                      {playEndMode === 'fixed' && (
+                        <label className="playing-fixed">
+                          <input
+                            type="number"
+                            min={0.1}
+                            max={60}
+                            step={0.25}
+                            value={playFixedSeconds}
+                            onChange={(event) =>
+                              setPlayFixedSeconds(clamp(Number(event.target.value) || 0.1, 0.1, 60))
+                            }
+                            aria-label="Fixed playback end in seconds after the selection"
+                          />
+                          <span>s after</span>
+                        </label>
+                      )}
+                      <div className="tab-actions">
+                        <button type="button" className="btn xs" onClick={playPlayingArea}>
+                          Play area
+                        </button>
+                        <button type="button" className="btn xs" onClick={() => setPlayingArea(null)}>
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -1203,6 +1280,14 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             onAuto={autoOutput}
             onClear={clearOutput}
             onReorder={reorderOutput}
+            onItemChange={(patch) => {
+              if (selectedItemId) changeOutputItem(selectedItemId, patch)
+            }}
+            onItemRemove={() => {
+              if (selectedItemId) removeOutputItem(selectedItemId)
+            }}
+            onItemMove={moveOutputItem}
+            onItemOpenChunk={openItemChunk}
             onBuild={() => {
               setBuildJob(null)
               setBuildResult(null)

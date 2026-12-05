@@ -61,16 +61,26 @@ PORT=9000 DATA_DIR=/path/to/riwaya-data pnpm start
 
 ### Timeline controls
 
-- Scroll over a timeline to zoom that track around the cursor. Each track keeps its own
-  zoom; the readout in the track header snaps back to **Fit**.
+- Ctrl+scroll over a timeline to zoom that track around the cursor. A normal scroll leaves
+  the zoom alone. Each track keeps its own zoom; the readout in the track header snaps back
+  to **Fit**.
+- Ctrl+drag across a timeline to select a playing area. Its start and end lines stay
+  visible on the waveform, and a bar under the track lets you play the area, clear it, and
+  choose where playback stops: the selection end, a fixed number of seconds after it, the
+  end of the chunk, or the end of the track.
+- Split lines near the selected playing start or end show a small snap button. Click it to
+  move that cut exactly onto the playing boundary.
 - Click a chunk to select it and seek to that point. The chunk action bar appears under
   the track: change its type, play it, exclude it, merge it, add it to the sequence or
   delete it.
 - Drag a chunk edge to move a cut. Double-click a chunk to audition it; double-click the
-  ruler to play or pause the whole track.
-- Enable **Sync playheads** to move the other timeline to the same time while you scrub
-  or play.
+  ruler to play or pause the whole track. Ctrl+double-click the waveform to add a split at
+  that point.
+- Each timeline has its own playback speed selector in the track header.
+- Select an item in the result timeline to get its own control bar below the lane: change
+  type, fit it to the slot, reorder it, open the source chunk or remove it.
 - The first and last transcript words are shown at the bottom of each chunk.
+- **Setup** in the editor header clears the current selection and opens project settings.
 - The theme toggle switches between the neutral dark console and the warm white theme;
   the choice is remembered.
 

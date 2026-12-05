@@ -1157,26 +1157,6 @@ label > span:first-child {
   text-align: left;
 }
 
-.sync-toggle {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel-2);
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.sync-toggle:has(input:checked) {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel-2));
-}
-
-.sync-toggle input {
-  margin: 0;
-}
-
 .type-legend {
   display: flex;
   gap: 12px;
@@ -1345,6 +1325,37 @@ label > span:first-child {
   white-space: nowrap;
 }
 
+.track-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-deep);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.track-speed select {
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.track-speed select:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .wave-shell {
   position: relative;
   background: var(--bg-deep);
@@ -1404,12 +1415,18 @@ label > span:first-child {
   flex-direction: column;
 }
 
-.track-wrap:has(.track-actionbar) .track-panel {
+.track-wrap:has(.track-actionbar) .track-panel,
+.track-wrap:has(.playing-bar) .track-panel {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
 
-.track-actionbar {
+.track-wrap:has(.track-actionbar):has(.playing-bar) .track-actionbar {
+  border-radius: 0;
+}
+
+.track-actionbar,
+.playing-bar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1419,6 +1436,59 @@ label > span:first-child {
   border-top: 0;
   border-radius: 0 0 10px 10px;
   background: var(--panel-2);
+}
+
+.playing-bar {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel-2));
+}
+
+.playing-kicker {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.playing-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.playing-end select {
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  padding: 0 5px;
+}
+
+.playing-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.playing-fixed input {
+  width: 58px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  padding: 0 5px;
 }
 
 .tab-id {
@@ -1483,6 +1553,26 @@ label > span:first-child {
 
 .wave-container::part(region-handle):hover {
   background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.snap-btn {
+  border: 1px solid color-mix(in srgb, var(--accent) 65%, var(--line));
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--accent);
+  font: 600 9px/1 var(--font-display);
+  letter-spacing: 0.02em;
+  padding: 3px 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.55;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.snap-btn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
 }
 
 /* ------------------------------------------------------------------ output */
@@ -1855,6 +1945,18 @@ label > span:first-child {
   flex-wrap: wrap;
   font-size: 10.5px;
   color: var(--faint);
+}
+
+.program-actionbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel-2));
 }
 
 /* --------------------------------------------------------------- inspector */
