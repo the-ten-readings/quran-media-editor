@@ -94,7 +94,16 @@ export const api = {
 
   build: (
     id: string,
-    body: { fileName: string; bitrate: number; exportMode: 'single' | 'types'; template?: string },
+    body: {
+      fileName: string
+      bitrate: number
+      exportMode: 'single' | 'types' | 'grouped'
+      template?: string
+      versesPerFile?: number
+      includeIntro?: 'first' | 'all' | 'none'
+      includeOutro?: 'last' | 'all' | 'none'
+      includeTafsir?: boolean
+    },
   ) => request<{ jobId: string }>(`/projects/${id}/build`, jsonInit('POST', body)),
   deleteBuild: (id: string, buildId: string) =>
     request<Project>(`/projects/${id}/builds/${buildId}`, jsonInit('DELETE')),

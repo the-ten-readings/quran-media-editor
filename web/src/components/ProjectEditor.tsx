@@ -1032,7 +1032,16 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
 
   /* ----------------------------------------------------------------- build */
 
-  async function startBuild(options: { fileName: string; bitrate: number; exportMode: 'single' | 'types' }) {
+  async function startBuild(options: {
+    fileName: string
+    bitrate: number
+    exportMode: 'single' | 'types' | 'grouped'
+    template?: string
+    versesPerFile?: number
+    includeIntro?: 'first' | 'all' | 'none'
+    includeOutro?: 'last' | 'all' | 'none'
+    includeTafsir?: boolean
+  }) {
     try {
       await flushAllSaves()
       const current = projectRef.current

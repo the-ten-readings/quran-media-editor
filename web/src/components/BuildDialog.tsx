@@ -5,11 +5,18 @@ import { formatBytes, formatDuration, timeAgo } from '../lib/format'
 import { BUILD_TOKENS, DEFAULT_BUILD_TEMPLATE, renderBuildName } from '../lib/build-name'
 import { Modal } from './Modal'
 
+type BoundaryPlacement = 'first' | 'all' | 'none'
+type OutroPlacement = 'last' | 'all' | 'none'
+
 interface BuildOptions {
   fileName: string
   bitrate: number
-  exportMode: 'single' | 'types'
+  exportMode: 'single' | 'types' | 'grouped'
   template: string
+  versesPerFile?: number
+  includeIntro?: BoundaryPlacement
+  includeOutro?: OutroPlacement
+  includeTafsir?: boolean
 }
 
 export function BuildDialog({
@@ -33,7 +40,11 @@ export function BuildDialog({
   const [template, setTemplate] = useState(initialTemplate)
   const [fileName, setFileName] = useState('')
   const [bitrate, setBitrate] = useState(project.settings.buildBitrate)
-  const [exportMode, setExportMode] = useState<'single' | 'types'>('single')
+  const [exportMode, setExportMode] = useState<'single' | 'types' | 'grouped'>('single')
+  const [versesPerFile, setVersesPerFile] = useState(10)
+  const [includeIntro, setIncludeIntro] = useState<BoundaryPlacement>('first')
+  const [includeOutro, setIncludeOutro] = useState<OutroPlacement>('last')
+  const [includeTafsir, setIncludeTafsir] = useState(true)
   const [copied, setCopied] = useState<string | null>(null)
 
   const running = Boolean(job && (job.status === 'running' || job.status === 'queued'))
@@ -48,11 +59,18 @@ export function BuildDialog({
   }
 
   const hasTypeToken = /\{type\}/i.test(template)
-  const previewType = exportMode === 'types' ? project.output.items[0]?.type || 'verse' : null
+  const verseCount = project.output.items.filter((item) => item.type === 'verse').length
+  const groupCount = exportMode === 'grouped' && verseCount > 0 ? Math.ceil(verseCount / Math.max(1, versesPerFile)) : 0
+  const previewType =
+    exportMode === 'types'
+      ? project.output.items[0]?.type || 'verse'
+      : exportMode === 'grouped'
+        ? `part-01-v1-${Math.min(Math.max(1, versesPerFile), Math.max(1, verseCount))}`
+        : null
   const previewName = `${renderBuildName(fileName.trim() || template, project, {
     type: previewType,
     bitrate,
-  })}${exportMode === 'types' && !hasTypeToken ? `-<type>` : ''}.mp3`
+  })}${exportMode === 'types' && !hasTypeToken ? `-<type>` : exportMode === 'grouped' && !hasTypeToken ? `-part-01-v1-${Math.min(Math.max(1, versesPerFile), Math.max(1, verseCount))}` : ''}.mp3`
 
   const copyPath = async (build: Build) => {
     try {
@@ -98,6 +116,9 @@ export function BuildDialog({
             bitrate,
             exportMode,
             template,
+            ...(exportMode === 'grouped'
+              ? { versesPerFile, includeIntro, includeOutro, includeTafsir }
+              : {}),
           })
         }}
       >
@@ -148,19 +169,78 @@ export function BuildDialog({
         </div>
         <p className="hint">
           Preview: <code>{previewName}</code>
-          {exportMode === 'types' ? ' · one file per type' : ''}
+          {exportMode === 'types'
+            ? ' · one file per type'
+            : exportMode === 'grouped'
+              ? ` · ${groupCount || 1} file(s)`
+              : ''}
         </p>
         <label>
           <span>Export</span>
           <select
             value={exportMode}
-            onChange={(event) => setExportMode(event.target.value as 'single' | 'types')}
+            onChange={(event) => setExportMode(event.target.value as 'single' | 'types' | 'grouped')}
             disabled={running}
           >
             <option value="single">One merged file</option>
             <option value="types">One file per chunk type</option>
+            <option value="grouped">Custom verse groups (with tafsir)</option>
           </select>
         </label>
+        {exportMode === 'grouped' && (
+          <div className="form-stack">
+            <div className="two-col">
+              <label>
+                <span>Verses / verse parts per file</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={versesPerFile}
+                  onChange={(event) =>
+                    setVersesPerFile(Math.min(500, Math.max(1, Number(event.target.value) || 1)))
+                  }
+                  disabled={running}
+                />
+              </label>
+              <label>
+                <span>Intro placement</span>
+                <select
+                  value={includeIntro}
+                  onChange={(event) => setIncludeIntro(event.target.value as BoundaryPlacement)}
+                  disabled={running}
+                >
+                  <option value="first">Part 1 only</option>
+                  <option value="all">Every part</option>
+                  <option value="none">Exclude intro</option>
+                </select>
+              </label>
+            </div>
+            <div className="two-col">
+              <label>
+                <span>Outro placement</span>
+                <select
+                  value={includeOutro}
+                  onChange={(event) => setIncludeOutro(event.target.value as OutroPlacement)}
+                  disabled={running}
+                >
+                  <option value="last">Last part only</option>
+                  <option value="all">Every part</option>
+                  <option value="none">Exclude outro</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '20px' }}>
+                <input
+                  type="checkbox"
+                  checked={includeTafsir}
+                  onChange={(event) => setIncludeTafsir(event.target.checked)}
+                  disabled={running}
+                />
+                <span>Include accompanying tafsir</span>
+              </label>
+            </div>
+          </div>
+        )}
         <p className="hint">
           {project.output.items.length} items ·{' '}
           {formatDuration(

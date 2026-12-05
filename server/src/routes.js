@@ -560,7 +560,20 @@ router.post(
     if (!items.length) throw httpError(400, 'The output sequence is empty')
 
     const bitrate = clamp(Number(req.body?.bitrate || project.settings.buildBitrate || 192), 64, 320)
-    const exportMode = req.body?.exportMode === 'types' ? 'types' : 'single'
+    const exportMode =
+      req.body?.exportMode === 'types'
+        ? 'types'
+        : req.body?.exportMode === 'grouped'
+          ? 'grouped'
+          : 'single'
+    const versesPerFile = clamp(Number(req.body?.versesPerFile || 10), 1, 500)
+    const includeIntro = ['first', 'all', 'none'].includes(req.body?.includeIntro)
+      ? req.body.includeIntro
+      : 'first'
+    const includeOutro = ['last', 'all', 'none'].includes(req.body?.includeOutro)
+      ? req.body.includeOutro
+      : 'last'
+    const includeTafsir = req.body?.includeTafsir !== false
     const template =
       typeof req.body?.template === 'string' && req.body.template.trim()
         ? req.body.template.trim()
@@ -574,6 +587,46 @@ router.post(
       for (const item of items) {
         if (!grouped.has(item.type)) grouped.set(item.type, [])
         grouped.get(item.type).push(item)
+      }
+    } else if (exportMode === 'grouped') {
+      const intros = items.filter((item) => item.type === 'intro')
+      const outros = items.filter((item) => item.type === 'outro')
+      const leading = []
+      const units = []
+      for (const item of items) {
+        if (item.type === 'intro' || item.type === 'outro') continue
+        if (item.type === 'verse') {
+          units.push([item])
+        } else if (item.type === 'tafsir' && !includeTafsir) {
+          continue
+        } else if (units.length > 0) {
+          units[units.length - 1].push(item)
+        } else {
+          leading.push(item)
+        }
+      }
+      if (units.length === 0) {
+        grouped.set('part-01', items)
+      } else {
+        const totalParts = Math.ceil(units.length / versesPerFile)
+        for (let part = 0; part < totalParts; part++) {
+          const startIdx = part * versesPerFile
+          const endIdx = Math.min(units.length, startIdx + versesPerFile)
+          const slice = units.slice(startIdx, endIdx).flat()
+          const partItems = []
+          if (includeIntro === 'all' || (includeIntro === 'first' && part === 0)) {
+            partItems.push(...intros)
+          }
+          if (part === 0 && leading.length) partItems.push(...leading)
+          partItems.push(...slice)
+          if (includeOutro === 'all' || (includeOutro === 'last' && part === totalParts - 1)) {
+            partItems.push(...outros)
+          }
+          if (partItems.length > 0) {
+            const label = `part-${pad2(part + 1)}-v${startIdx + 1}-${endIdx}`
+            grouped.set(label, partItems)
+          }
+        }
       }
     } else {
       grouped.set('all', items)
@@ -591,7 +644,8 @@ router.post(
             ? slugify(manualName, 'build')
             : renderBuildName(template, project, { type, bitrate })
           const needsTypeSuffix =
-            exportMode === 'types' && (manualName || !/\{type\}/i.test(template))
+            (exportMode === 'types' || exportMode === 'grouped') &&
+            (manualName || !/\{type\}/i.test(template))
           const baseName = needsTypeSuffix ? `${rendered}-${type}` : rendered
           const fileName = await uniqueBuildName(`${baseName}.mp3`)
           const outFile = path.join(BUILDS_DIR, fileName)
@@ -605,7 +659,7 @@ router.post(
             onProgress: (update) =>
               onProgress({
                 ...update,
-                phase: exportMode === 'types' ? `${type} · ${update.phase}` : update.phase,
+                phase: exportMode !== 'single' ? `${type} · ${update.phase}` : update.phase,
                 progress: (index + (update.progress || 0)) / groups.length,
               }),
           })
