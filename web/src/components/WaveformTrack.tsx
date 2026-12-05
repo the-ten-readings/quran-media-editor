@@ -102,16 +102,26 @@ function buildRegionContent(
 
   const top = document.createElement('div')
   top.style.cssText =
-    'display:flex;align-items:center;justify-content:space-between;gap:6px;white-space:nowrap;' +
+    'display:flex;align-items:flex-start;justify-content:space-between;gap:6px;white-space:nowrap;' +
     `overflow:hidden;font:600 9.5px/1.15 var(--font-display);color:${textColor};letter-spacing:0.01em;`
-  const sNumber = document.createElement('span')
-  sNumber.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'
-  sNumber.textContent = `S${index + 1}`
-  const typeNumber = document.createElement('span')
-  typeNumber.style.cssText = 'overflow:hidden;text-overflow:ellipsis;text-align:right;'
-  typeNumber.textContent = `${chunk.type}-${typeOrdinal}`
-  top.appendChild(sNumber)
-  top.appendChild(typeNumber)
+  const makeCounterStack = (align: 'left' | 'right') => {
+    const stack = document.createElement('div')
+    stack.style.cssText =
+      `display:flex;flex-direction:column;align-items:${align === 'left' ? 'flex-start' : 'flex-end'};` +
+      'gap:1px;min-width:0;overflow:hidden;'
+    const sNumber = document.createElement('span')
+    sNumber.style.cssText = 'max-width:100%;overflow:hidden;text-overflow:ellipsis;'
+    sNumber.textContent = `S${index + 1}`
+    const typeNumber = document.createElement('span')
+    typeNumber.style.cssText =
+      'max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:9px;opacity:0.82;'
+    typeNumber.textContent = `${chunk.type}-${typeOrdinal}`
+    stack.appendChild(sNumber)
+    stack.appendChild(typeNumber)
+    return stack
+  }
+  top.appendChild(makeCounterStack('left'))
+  top.appendChild(makeCounterStack('right'))
   element.appendChild(top)
 
   if (first) {
@@ -187,6 +197,9 @@ export function WaveformTrack({
   const syncingRef = useRef(false)
   const chunkMapRef = useRef(new Map<string, Chunk>())
   const chunksRef = useRef<Chunk[]>(chunks)
+  const selectedIdRef = useRef<string | null>(selectedId)
+  const restoredPlayheadRef = useRef(false)
+  const lastPlayheadSaveRef = useRef(0)
   const zoomRef = useRef<number | null>(zoom)
   const targetZoomRef = useRef<number | null>(zoom)
   const externalSeekRef = useRef(0)
@@ -202,6 +215,7 @@ export function WaveformTrack({
   const playEndModeRef = useRef(playEndMode)
   const playFixedSecondsRef = useRef(playFixedSeconds)
   const playbackGuardRef = useRef<{ start: number; end: number } | null>(null)
+  const playButtonRef = useRef<HTMLButtonElement | null>(null)
   const activeSplitterRef = useRef<number | null>(null)
   const cutCheckRef = useRef(false)
   const previewSplitterRef = useRef<(boundary: number) => void>(() => {})
@@ -235,6 +249,7 @@ export function WaveformTrack({
 
   chunkMapRef.current = new Map(chunks.map((chunk) => [chunk.id, chunk]))
   chunksRef.current = chunks
+  selectedIdRef.current = selectedId
   zoomRef.current = zoom
   targetZoomRef.current = zoom
   speedRef.current = speed
@@ -378,6 +393,29 @@ export function WaveformTrack({
       },
     }
 
+    const playheadStorageKey = `riwaya:playhead:${track.id}`
+    const savePlayhead = (value: number, force = false) => {
+      if (!Number.isFinite(value) || value < 0) return
+      const now = performance.now()
+      if (!force && now - lastPlayheadSaveRef.current < 250) return
+      lastPlayheadSaveRef.current = now
+      try {
+        window.localStorage.setItem(playheadStorageKey, value.toFixed(3))
+      } catch {
+        // ignore storage errors
+      }
+    }
+    const loadPlayhead = () => {
+      try {
+        const raw = window.localStorage.getItem(playheadStorageKey)
+        if (raw === null) return null
+        const parsed = Number(raw)
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+      } catch {
+        return null
+      }
+    }
+
     const media = ws.getMediaElement()
     const syncDuration = () => {
       const actual = media.duration
@@ -409,6 +447,18 @@ export function WaveformTrack({
 
     ws.on('ready', () => {
       setReady(true)
+      if (!restoredPlayheadRef.current) {
+        restoredPlayheadRef.current = true
+        const saved = loadPlayhead()
+        if (saved !== null && saved > 0) {
+          const duration = ws.getDuration() || track.duration
+          const clamped = duration > 0 ? Math.min(saved, duration) : saved
+          externalSeekRef.current = performance.now() + 180
+          ws.setTime(clamped)
+          setTime(clamped)
+          callbacks.current.onTime(track.id, clamped)
+        }
+      }
       syncDuration()
       ws.zoom(zoomRef.current ?? 0)
       ws.setPlaybackRate(speedRef.current)
@@ -423,6 +473,7 @@ export function WaveformTrack({
       playbackGuardRef.current = null
       followRef.current = false
       setPlaying(false)
+      savePlayhead(ws.getCurrentTime(), true)
     })
     ws.on('finish', () => {
       playbackGuardRef.current = null
@@ -460,8 +511,17 @@ export function WaveformTrack({
           }
         }
       }
+      savePlayhead(value)
       if (performance.now() < externalSeekRef.current) return
       callbacks.current.onTime(track.id, value)
+      const activeChunk = chunksRef.current.find(
+        (item, idx) =>
+          value >= item.start - 0.001 &&
+          (value < item.end - 0.001 || (idx === chunksRef.current.length - 1 && value <= item.end + 0.001)),
+      )
+      if (activeChunk && activeChunk.id !== selectedIdRef.current) {
+        callbacks.current.onSelectChunk(activeChunk.id)
+      }
     })
     ws.on('error', (error) => {
       console.error('Waveform error', error)
@@ -477,6 +537,7 @@ export function WaveformTrack({
         const seconds = region.start + (region.end - region.start) * ratio
         ws.setTime(seconds)
         setTime(seconds)
+        savePlayhead(seconds, true)
         callbacks.current.onTime(track.id, seconds)
       }
     })
@@ -526,6 +587,7 @@ export function WaveformTrack({
       regionsRef.current = null
       followRef.current = false
       durationSyncRef.current = 0
+      restoredPlayheadRef.current = false
       setReady(false)
       setPlaying(false)
       setTime(0)
@@ -989,6 +1051,10 @@ export function WaveformTrack({
 
     let target = splitters[0]
     if (direction === 0) {
+      if (active !== null) {
+        previewSplitterAt(active)
+        return
+      }
       target = splitters.reduce((best, value) =>
         Math.abs(value - anchor) < Math.abs(best - anchor) ? value : best,
       )
@@ -1060,6 +1126,7 @@ export function WaveformTrack({
         <div className="track-controls">
           <span className="track-time">{formatTime(time)}</span>
           <button
+            ref={playButtonRef}
             type="button"
             className={`transport-btn ${playing ? 'active' : ''} ${hasPlayingArea ? 'area' : ''}`}
             onClick={togglePlay}
@@ -1172,7 +1239,10 @@ export function WaveformTrack({
             <button
               type="button"
               disabled={!hasChunks || !ready}
-              onClick={() => stepSplitterPreview(-1)}
+              onClick={() => {
+                stepSplitterPreview(-1)
+                playButtonRef.current?.focus({ preventScroll: true })
+              }}
               title="Previous splitter (±5s)"
               aria-label="Preview previous splitter (±5s)"
             >
@@ -1201,15 +1271,29 @@ export function WaveformTrack({
               type="button"
               disabled={!hasChunks || !ready}
               onClick={() => stepSplitterPreview(0)}
-              title="Replay nearest splitter (±5s)"
-              aria-label="Replay nearest splitter (±5s)"
+              title="Replay last splitter (±5s)"
+              aria-label="Replay last splitter (±5s)"
             >
-              ▶
+              <svg
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                style={{ display: 'block' }}
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 3a5 5 0 1 0 4.54 2.9.65.65 0 0 0-1.18.54A3.7 3.7 0 1 1 8 4.3h1.35L7.9 5.75a.65.65 0 1 0 .92.92l2.55-2.55a.65.65 0 0 0 0-.92L8.82.65a.65.65 0 0 0-.92.92L9.35 3H8Z"
+                  fill="currentColor"
+                />
+              </svg>
             </button>
             <button
               type="button"
               disabled={!hasChunks || !ready}
-              onClick={() => stepSplitterPreview(1)}
+              onClick={() => {
+                stepSplitterPreview(1)
+                playButtonRef.current?.focus({ preventScroll: true })
+              }}
               title="Next splitter (±5s)"
               aria-label="Preview next splitter (±5s)"
             >
