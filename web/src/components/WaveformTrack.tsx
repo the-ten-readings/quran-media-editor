@@ -867,6 +867,24 @@ export function WaveformTrack({
     return clearSnapMarkers
   }, [playingArea, chunks, zoom, ready, track.duration])
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const drag = selectionDragRef.current
+      if (!drag) return
+      selectionDragRef.current = null
+      try {
+        containerRef.current?.releasePointerCapture(drag.pointerId)
+      } catch {
+        // ignore
+      }
+      event.preventDefault()
+      callbacks.current.onPlayingAreaChange(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const hasChunks = chunks.length > 0
   const hasPlayingArea = Boolean(playingArea && playingArea.end - playingArea.start >= 0.01)
 
@@ -991,10 +1009,10 @@ export function WaveformTrack({
                 type="button"
                 className="clear-playing"
                 onClick={onClearPlayingArea}
-                title="Clear playing area"
-                aria-label="Clear playing area"
+                title="Cancel interval selection (Esc)"
+                aria-label="Cancel interval selection"
               >
-                ×
+                Cancel
               </button>
             )}
           </div>
@@ -1093,7 +1111,7 @@ export function WaveformTrack({
         <span>{track.channels} ch</span>
         <span>{track.codec}</span>
         <span>{chunks.length} chunks</span>
-        <span className="wheel-hint">Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Ctrl+dbl-click to split</span>
+        <span className="wheel-hint">Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Esc to cancel · Ctrl+dbl-click to split</span>
         <span className="track-filename" title={track.filename}>
           {track.filename}
         </span>

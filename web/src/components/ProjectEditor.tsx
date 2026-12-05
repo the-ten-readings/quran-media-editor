@@ -89,6 +89,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const historyRef = useRef<HistoryEntry[]>([])
   const activeTrackIdRef = useRef<string | null>(null)
   const activePlayTrackRef = useRef<string | null>(null)
+  const playingAreaRef = useRef<{ trackId: string; start: number; end: number } | null>(null)
   const dialogRef = useRef<DialogState>(null)
   const resultTransportRef = useRef<{ toggle: () => void; isPlaying: () => boolean } | null>(null)
   const selectStepRef = useRef<(direction: 'end' | 'start') => void>(() => {})
@@ -198,6 +199,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
 
   activeTrackIdRef.current = activeTrackId
   activePlayTrackRef.current = activePlayTrack
+  playingAreaRef.current = playingArea
   dialogRef.current = dialog
 
   /* --------------------------------------------------------------- saving */
@@ -471,6 +473,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
       if (dialogRef.current) return
       if (event.defaultPrevented) return
+
+      if (event.key === 'Escape' && playingAreaRef.current) {
+        event.preventDefault()
+        setPlayingArea(null)
+        return
+      }
 
       if ((event.code === 'Space' || event.key === ' ') && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (tag === 'BUTTON') return

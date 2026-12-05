@@ -1543,15 +1543,16 @@ label > span:first-child {
 }
 
 .track-playing .clear-playing {
-  width: 22px;
   height: 22px;
+  padding: 0 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 14px;
+  font-size: 10.5px;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
