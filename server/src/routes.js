@@ -30,7 +30,7 @@ import {
   setTrackUpdated,
 } from './domain.js'
 import { chunksFromSilence, cuesToChunks, parseTranscript } from './transcript.js'
-import { computePeaks, detectSilence, measureLoudness, pathExists, probeAudio } from './media.js'
+import { computePeaks, detectSilence, ensureSeekablePlayback, measureLoudness, pathExists, probeAudio } from './media.js'
 import { renderItems } from './render.js'
 import { createJob, getJob, projectBusy, publicJob, streamJob } from './jobs.js'
 import {
@@ -67,6 +67,23 @@ function trackMap(project) {
     map[track.id] = { ...track, filePath: trackFilePath(project.id, track) }
   }
   return map
+}
+
+const DRIFT_PRONE_EXT = new Set(['.mp3', '.aac', '.mp2', '.mpeg'])
+
+function playbackFilePath(projectId, trackId) {
+  return path.join(audioDir(projectId), `playback-${trackId}.m4a`)
+}
+
+async function resolvePlaybackFile(projectId, track) {
+  const rawFile = trackFilePath(projectId, track)
+  const ext = path.extname(track.storedName || rawFile).toLowerCase()
+  if (!DRIFT_PRONE_EXT.has(ext)) return rawFile
+  const m4a = playbackFilePath(projectId, track.id)
+  if (!(await pathExists(m4a))) {
+    await ensureSeekablePlayback(rawFile, m4a)
+  }
+  return m4a
 }
 
 function getTrack(project, trackId) {
@@ -146,9 +163,12 @@ async function processAndAddTrack({
 
   try {
     const info = await probeAudio(dest)
+    const playbackFile = DRIFT_PRONE_EXT.has(ext)
+      ? await ensureSeekablePlayback(dest, playbackFilePath(projectId, trackId))
+      : dest
     const [gainDb, peaks] = await Promise.all([
       measureLoudness(dest).catch(() => 0),
-      computePeaks(dest, info.duration),
+      computePeaks(playbackFile, info.duration),
     ])
     await fs.writeFile(peaksPath(projectId, trackId), JSON.stringify(peaks))
 
@@ -160,7 +180,7 @@ async function processAndAddTrack({
       notes: String(notes || '').slice(0, 2000),
       filename: originalName.slice(0, 500),
       storedName,
-      duration: info.duration,
+      duration: peaks.duration || info.duration,
       sampleRate: info.sampleRate,
       channels: info.channels,
       codec: info.codec,
@@ -180,6 +200,7 @@ async function processAndAddTrack({
     })
   } catch (err) {
     await fs.rm(dest, { force: true }).catch(() => {})
+    await fs.rm(playbackFilePath(projectId, trackId), { force: true }).catch(() => {})
     await fs.rm(peaksPath(projectId, trackId), { force: true }).catch(() => {})
     throw err
   }
@@ -325,6 +346,7 @@ router.delete(
       return track
     })
     await removeTrackFiles(id, removed)
+    await fs.rm(playbackFilePath(id, removed.id), { force: true }).catch(() => {})
     res.json(decorate(await readProject(id)))
   }),
 )
@@ -334,8 +356,9 @@ router.get(
   asyncRoute(async (req, res) => {
     const project = await readProject(req.params.id)
     const track = getTrack(project, req.params.trackId)
+    const audioFile = await resolvePlaybackFile(project.id, track)
     res.set('Cache-Control', 'no-cache')
-    res.sendFile(trackFilePath(project.id, track))
+    res.sendFile(audioFile)
   }),
 )
 
@@ -355,13 +378,13 @@ router.post(
   asyncRoute(async (req, res) => {
     const project = await readProject(req.params.id)
     const track = getTrack(project, req.params.trackId)
-    const file = trackFilePath(project.id, track)
+    const file = await resolvePlaybackFile(project.id, track)
     const info = await probeAudio(file)
     const peaks = await computePeaks(file, info.duration)
     await fs.writeFile(peaksPath(project.id, track.id), JSON.stringify(peaks))
     const updated = await updateProject(project.id, (p) => {
       const t = getTrack(p, track.id)
-      t.duration = info.duration
+      t.duration = peaks.duration || info.duration
       t.hasPeaks = true
       setTrackUpdated(t)
     })

@@ -61,9 +61,11 @@ export function computePeaks(file, duration, { peaksPerSecond = 30, sampleRate =
     let leftover = null
     let bucketMax = 0
     let bucketCount = 0
+    let totalSamples = 0
     let stderr = ''
 
     const pushSample = (value) => {
+      totalSamples += 1
       const abs = Math.abs(value) / 32768
       if (abs > bucketMax) bucketMax = abs
       bucketCount += 1
@@ -101,7 +103,12 @@ export function computePeaks(file, duration, { peaksPerSecond = 30, sampleRate =
         return
       }
       if (bucketCount > 0) peaks.push(round(bucketMax, 3))
-      resolve({ peaks, peaksPerSecond: round(peaks.length / Math.max(duration, 0.001), 2), duration })
+      const actualDuration = totalSamples > 0 ? round(totalSamples / sampleRate, 3) : duration
+      resolve({
+        peaks,
+        peaksPerSecond: round(peaks.length / Math.max(actualDuration, 0.001), 2),
+        duration: actualDuration,
+      })
     })
   })
 }
@@ -151,6 +158,21 @@ export async function detectSilence(file, { thresholdDb = -35, minSilence = 0.6 
   }
   if (current) current.end = Infinity
   return silences.filter((s) => Number.isFinite(s.end) && s.end > s.start)
+}
+
+export async function ensureSeekablePlayback(inputFile, outputFile) {
+  const { code, stderr } = await run(FFMPEG, [
+    '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+    '-i', inputFile,
+    '-map', '0:a:0', '-vn',
+    '-c:a', 'aac', '-b:a', '160k',
+    '-movflags', '+faststart',
+    outputFile,
+  ])
+  if (code !== 0) {
+    throw new Error(`ffmpeg playback transcode failed: ${stderr.slice(-400)}`)
+  }
+  return outputFile
 }
 
 export async function pathExists(file) {

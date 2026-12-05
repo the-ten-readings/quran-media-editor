@@ -326,7 +326,7 @@ export function WaveformTrack({
       audioRate: speedRef.current,
       autoScroll: false,
       autoCenter: false,
-      dragToSeek: true,
+      dragToSeek: false,
       peaks: [peaks.peaks],
       duration: peaks.duration || track.duration,
       url: audioUrl,
@@ -377,22 +377,28 @@ export function WaveformTrack({
     const media = ws.getMediaElement()
     const syncDuration = () => {
       const actual = media.duration
-      const source = peaks.duration || track.duration
-      if (!(actual > 0) || !(source > 0)) return
-      if (Math.abs(actual - source) < 0.05) return
+      const source = ws.getDuration() || peaks.duration || track.duration
+      if (!Number.isFinite(actual) || !(actual > 0) || !(source > 0)) return
+      if (Math.abs(actual - source) < 0.02) return
       const signature = Math.round(actual * 1000)
       if (durationSyncRef.current === signature) return
       durationSyncRef.current = signature
+
+      const wasPlaying = ws.isPlaying()
+      const currentTime = ws.getCurrentTime()
       const scroll = ws.getScroll()
       const currentZoom = zoomRef.current
-      // The stored peaks cover the whole audio file, so they only need the
-      // browser's real duration. Do not pad or trim them.
-      ws.setOptions({
-        peaks: [peaks.peaks],
-        duration: actual,
+
+      // WaveSurfer v7 setOptions() does not update decodedData.duration;
+      // load() rebuilds the internal buffer with the browser's real duration.
+      void ws.load(audioUrl, [peaks.peaks], actual).then(() => {
+        if (wsRef.current !== ws) return
+        ws.zoom(currentZoom ?? 0)
+        ws.setPlaybackRate(speedRef.current)
+        if (currentTime > 0) ws.setTime(Math.min(currentTime, actual))
+        ws.setScroll(scroll)
+        if (wasPlaying) void ws.play()
       })
-      ws.zoom(currentZoom ?? 0)
-      ws.setScroll(scroll)
     }
     media.addEventListener('loadedmetadata', syncDuration)
     media.addEventListener('durationchange', syncDuration)
@@ -531,9 +537,10 @@ export function WaveformTrack({
     pendingAnchorRef.current = null
     const applyAnchor = () => {
       const duration = ws.getDuration() || track.duration
-      const width = ws.getWidth() || containerRef.current?.clientWidth || 1
-      const pxPerSec = zoom && zoom > 0 ? zoom : width / Math.max(duration, 0.001)
-      ws.setScroll(Math.max(0, anchor.time * pxPerSec - anchor.x))
+      const pxPerSec = measurePxPerSec(ws, duration)
+      if (pxPerSec > 0) {
+        ws.setScroll(Math.max(0, anchor.time * pxPerSec - anchor.x))
+      }
     }
     // Wavesurfer re-renders asynchronously after zoom; apply once now, once
     // after the next frame, and once after layout settles so the time under
