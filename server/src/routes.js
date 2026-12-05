@@ -7,6 +7,7 @@ import {
   AUDIO_EXT,
   BUILDS_DIR,
   CHUNK_TYPES,
+  DEFAULT_BUILD_TEMPLATE,
   TMP_DIR,
 } from './config.js'
 import {
@@ -39,7 +40,6 @@ import {
   httpError,
   nowIso,
   round,
-  sanitizeFilename,
   slugify,
 } from './util.js'
 
@@ -73,6 +73,47 @@ function getTrack(project, trackId) {
   const track = project.tracks.find((t) => t.id === trackId)
   if (!track) throw httpError(404, 'Track not found')
   return track
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0')
+}
+
+/** Render the configurable build file name template. */
+function renderBuildName(template, project, { type = null, bitrate = 192 } = {}) {
+  const now = new Date()
+  const source = project.tracks.find((t) => t.role === 'source')
+  const replacement = project.tracks.find((t) => t.role === 'replacement')
+  const values = {
+    date: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
+    time: `${pad2(now.getHours())}-${pad2(now.getMinutes())}-${pad2(now.getSeconds())}`,
+    project_name: project.name || 'project',
+    project: project.name || 'project',
+    source_variant: source?.variant || 'source',
+    source_label: source?.label || 'source',
+    replacement_variant: replacement?.variant || 'replacement',
+    replacement_label: replacement?.label || 'replacement',
+    type: type || 'all',
+    bitrate: `${bitrate}k`,
+  }
+  const raw = String(template || DEFAULT_BUILD_TEMPLATE)
+  const rendered = raw.replace(/\{([a-z_]+)\}/gi, (match, key) => {
+    const value = values[String(key).toLowerCase()]
+    return value == null ? match : value
+  })
+  return slugify(rendered, 'build')
+}
+
+async function uniqueBuildName(name) {
+  const ext = path.extname(name)
+  const base = name.slice(0, name.length - ext.length)
+  let candidate = name
+  let counter = 2
+  while (await pathExists(path.join(BUILDS_DIR, candidate))) {
+    candidate = `${base}-${counter}${ext}`
+    counter += 1
+  }
+  return candidate
 }
 
 async function processAndAddTrack({
@@ -186,6 +227,9 @@ router.patch(
         if (Number.isFinite(Number(s.fadeMs))) project.settings.fadeMs = clamp(Number(s.fadeMs), 0, 200)
         if (Number.isFinite(Number(s.buildBitrate))) {
           project.settings.buildBitrate = clamp(Number(s.buildBitrate), 64, 320)
+        }
+        if (typeof s.buildTemplate === 'string') {
+          project.settings.buildTemplate = s.buildTemplate.trim().slice(0, 300) || DEFAULT_BUILD_TEMPLATE
         }
       }
     })
@@ -306,6 +350,25 @@ router.get(
   }),
 )
 
+router.post(
+  '/projects/:id/tracks/:trackId/peaks',
+  asyncRoute(async (req, res) => {
+    const project = await readProject(req.params.id)
+    const track = getTrack(project, req.params.trackId)
+    const file = trackFilePath(project.id, track)
+    const info = await probeAudio(file)
+    const peaks = await computePeaks(file, info.duration)
+    await fs.writeFile(peaksPath(project.id, track.id), JSON.stringify(peaks))
+    const updated = await updateProject(project.id, (p) => {
+      const t = getTrack(p, track.id)
+      t.duration = info.duration
+      t.hasPeaks = true
+      setTrackUpdated(t)
+    })
+    res.json({ ...peaks, project: decorate(updated) })
+  }),
+)
+
 /* -------------------------------------------------------------------- chunks */
 
 router.put(
@@ -331,11 +394,39 @@ router.post(
     const project = await readProject(req.params.id)
     const track = getTrack(project, req.params.trackId)
     const type = CHUNK_TYPES.includes(req.body?.type) ? req.body.type : 'other'
+    const fileName = decodeUploadName(req.file.originalname)
     const text = req.file.buffer.toString('utf8')
-    const cues = parseTranscript(text, decodeUploadName(req.file.originalname), track.duration)
+    const cues = parseTranscript(text, fileName, track.duration)
     if (!cues.length) throw httpError(400, 'No timed cues found in that transcript')
 
-    const chunks = cuesToChunks(cues, track.duration, type)
+    const preserveTypes = req.body?.preserveTypes === 'true' || req.body?.preserveTypes === true
+    const chunks = cuesToChunks(cues, track.duration, type, track.chunks, { preserveTypes })
+    const updated = await updateProject(req.params.id, (p) => {
+      const t = getTrack(p, req.params.trackId)
+      t.transcript = {
+        fileName,
+        importedAt: nowIso(),
+        cues: cues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
+      }
+      t.chunks = chunks
+      setTrackUpdated(t)
+    })
+    res.json(decorate(updated))
+  }),
+)
+
+router.post(
+  '/projects/:id/tracks/:trackId/transcript/apply',
+  asyncRoute(async (req, res) => {
+    const project = await readProject(req.params.id)
+    const track = getTrack(project, req.params.trackId)
+    const cues = Array.isArray(track.transcript?.cues) ? track.transcript.cues : []
+    if (!cues.length) throw httpError(404, 'No saved transcript for this track. Import one first.')
+    const type = CHUNK_TYPES.includes(req.body?.type) ? req.body.type : 'other'
+    const preserveTypes = req.body?.preserveTypes !== false
+    const chunks = cuesToChunks(cues, track.duration, type, track.chunks, { preserveTypes })
+    if (!chunks.length) throw httpError(422, 'The saved transcript has no usable cues.')
+
     const updated = await updateProject(req.params.id, (p) => {
       const t = getTrack(p, req.params.trackId)
       t.chunks = chunks
@@ -447,8 +538,11 @@ router.post(
 
     const bitrate = clamp(Number(req.body?.bitrate || project.settings.buildBitrate || 192), 64, 320)
     const exportMode = req.body?.exportMode === 'types' ? 'types' : 'single'
-    const base = sanitizeFilename(req.body?.fileName || project.name, 'build')
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
+    const template =
+      typeof req.body?.template === 'string' && req.body.template.trim()
+        ? req.body.template.trim()
+        : project.settings.buildTemplate || DEFAULT_BUILD_TEMPLATE
+    const manualName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : ''
     const settingsFade = project.settings.fadeMs
     const tracks = trackMap(project)
 
@@ -470,8 +564,13 @@ router.post(
         const groups = [...grouped.entries()]
         for (let index = 0; index < groups.length; index++) {
           const [type, list] = groups[index]
-          const fileName =
-            exportMode === 'types' ? `${slugify(base)}-${type}-${stamp}.mp3` : `${slugify(base)}-${stamp}.mp3`
+          const rendered = manualName
+            ? slugify(manualName, 'build')
+            : renderBuildName(template, project, { type, bitrate })
+          const needsTypeSuffix =
+            exportMode === 'types' && (manualName || !/\{type\}/i.test(template))
+          const baseName = needsTypeSuffix ? `${rendered}-${type}` : rendered
+          const fileName = await uniqueBuildName(`${baseName}.mp3`)
           const outFile = path.join(BUILDS_DIR, fileName)
           const result = await renderItems({
             items: list,

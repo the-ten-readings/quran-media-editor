@@ -61,15 +61,23 @@ export const api = {
     request<PeaksData>(`/projects/${id}/tracks/${trackId}/peaks`),
   putChunks: (id: string, trackId: string, chunks: Chunk[]) =>
     request<Project>(`/projects/${id}/tracks/${trackId}/chunks`, jsonInit('PUT', { chunks })),
-  importTranscript: (id: string, trackId: string, file: File, type: ChunkType) => {
+  importTranscript: (id: string, trackId: string, file: File, type: ChunkType, preserveTypes = false) => {
     const form = new FormData()
     form.append('file', file)
     form.append('type', type)
+    form.append('preserveTypes', preserveTypes ? 'true' : 'false')
     return request<Project>(`/projects/${id}/tracks/${trackId}/transcript`, {
       method: 'POST',
       body: form,
     })
   },
+  applyTranscript: (id: string, trackId: string, type: ChunkType, preserveTypes = true) =>
+    request<Project>(
+      `/projects/${id}/tracks/${trackId}/transcript/apply`,
+      jsonInit('POST', { type, preserveTypes }),
+    ),
+  regeneratePeaks: (id: string, trackId: string) =>
+    request<PeaksData & { project: Project }>(`/projects/${id}/tracks/${trackId}/peaks`, jsonInit('POST', {})),
   silenceSplit: (
     id: string,
     trackId: string,
@@ -86,7 +94,7 @@ export const api = {
 
   build: (
     id: string,
-    body: { fileName: string; bitrate: number; exportMode: 'single' | 'types' },
+    body: { fileName: string; bitrate: number; exportMode: 'single' | 'types'; template?: string },
   ) => request<{ jobId: string }>(`/projects/${id}/build`, jsonInit('POST', body)),
   deleteBuild: (id: string, buildId: string) =>
     request<Project>(`/projects/${id}/builds/${buildId}`, jsonInit('DELETE')),

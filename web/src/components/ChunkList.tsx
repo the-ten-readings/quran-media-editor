@@ -19,6 +19,9 @@ interface Props {
   onBulkToggle: (enabled: boolean) => void
   onBulkMerge: () => void
   onAddToOutput: () => void
+  selectionStep: number
+  onSelectionStepChange: (step: number) => void
+  onStepSelect: (direction: 'end' | 'start') => void
   onOpenSplit: () => void
 }
 
@@ -38,6 +41,9 @@ export function ChunkList({
   onBulkToggle,
   onBulkMerge,
   onAddToOutput,
+  selectionStep,
+  onSelectionStepChange,
+  onStepSelect,
   onOpenSplit,
 }: Props) {
   const [filter, setFilter] = useState<ChunkType | 'all'>('all')
@@ -61,6 +67,16 @@ export function ChunkList({
   }, [track, filter, query])
 
   const selectedCount = selectedIds.size
+
+  const typeOrdinals = useMemo(() => {
+    const counters: Record<string, number> = {}
+    const map = new Map<string, number>()
+    for (const chunk of track?.chunks ?? []) {
+      counters[chunk.type] = (counters[chunk.type] ?? 0) + 1
+      map.set(chunk.id, counters[chunk.type])
+    }
+    return map
+  }, [track])
 
   if (!track) {
     return (
@@ -142,6 +158,36 @@ export function ChunkList({
         )}
       </div>
 
+      <div className="step-select" role="group" aria-label="Stepped selection">
+        <span className="bulk-label">Step</span>
+        <input
+          type="number"
+          min={1}
+          max={50}
+          value={selectionStep}
+          onChange={(event) =>
+            onSelectionStepChange(Math.max(1, Math.min(50, Math.floor(Number(event.target.value)) || 1)))
+          }
+          aria-label="Selection step size"
+        />
+        <button
+          type="button"
+          className="btn sm ghost"
+          onClick={() => onStepSelect('start')}
+          title="Select every Nth chunk from the active chunk back to the start (Alt+↑)"
+        >
+          ↑ to start
+        </button>
+        <button
+          type="button"
+          className="btn sm ghost"
+          onClick={() => onStepSelect('end')}
+          title="Select every Nth chunk from the active chunk to the end (Alt+↓)"
+        >
+          ↓ to end
+        </button>
+      </div>
+
       {selectedCount > 0 && (
         <div className="bulk-bar">
           <div className="bulk-title">
@@ -218,10 +264,10 @@ export function ChunkList({
               />
               <button type="button" className="chunk-open" onClick={(event) => onActivate(chunk.id, event.shiftKey)}>
                 <span className="chunk-line">
-                  <span className="chunk-index">{index + 1}</span>
+                  <span className="chunk-index">S{index + 1}</span>
                   <span className="chunk-type">
                     <i className="dot" style={{ background: meta.color }} />
-                    {meta.label}
+                    {chunk.type}-{typeOrdinals.get(chunk.id) ?? 0}
                   </span>
                   <span className="chunk-time">
                     {formatTime(chunk.start)} – {formatTime(chunk.end)}

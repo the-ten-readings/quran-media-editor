@@ -2,12 +2,14 @@ import { useState } from 'react'
 import type { Build, Job, Project } from '../types'
 import { buildDownloadUrl } from '../api'
 import { formatBytes, formatDuration, timeAgo } from '../lib/format'
+import { BUILD_TOKENS, DEFAULT_BUILD_TEMPLATE, renderBuildName } from '../lib/build-name'
 import { Modal } from './Modal'
 
 interface BuildOptions {
   fileName: string
   bitrate: number
   exportMode: 'single' | 'types'
+  template: string
 }
 
 export function BuildDialog({
@@ -17,6 +19,7 @@ export function BuildDialog({
   onClose,
   onStart,
   onDeleteBuild,
+  onTemplateChange,
 }: {
   project: Project
   job: Job | null
@@ -24,14 +27,32 @@ export function BuildDialog({
   onClose: () => void
   onStart: (options: BuildOptions) => void
   onDeleteBuild: (build: Build) => void
+  onTemplateChange: (template: string) => void
 }) {
-  const [fileName, setFileName] = useState(project.name)
+  const initialTemplate = project.settings.buildTemplate || DEFAULT_BUILD_TEMPLATE
+  const [template, setTemplate] = useState(initialTemplate)
+  const [fileName, setFileName] = useState('')
   const [bitrate, setBitrate] = useState(project.settings.buildBitrate)
   const [exportMode, setExportMode] = useState<'single' | 'types'>('single')
   const [copied, setCopied] = useState<string | null>(null)
 
   const running = Boolean(job && (job.status === 'running' || job.status === 'queued'))
   const builds = project.builds || []
+
+  const updateTemplate = (value: string) => {
+    setTemplate(value)
+  }
+
+  const insertToken = (token: string) => {
+    setTemplate(`${template}${token}`)
+  }
+
+  const hasTypeToken = /\{type\}/i.test(template)
+  const previewType = exportMode === 'types' ? project.output.items[0]?.type || 'verse' : null
+  const previewName = `${renderBuildName(fileName.trim() || template, project, {
+    type: previewType,
+    bitrate,
+  })}${exportMode === 'types' && !hasTypeToken ? `-<type>` : ''}.mp3`
 
   const copyPath = async (build: Build) => {
     try {
@@ -71,13 +92,48 @@ export function BuildDialog({
         onSubmit={(event) => {
           event.preventDefault()
           if (running) return
-          onStart({ fileName: fileName.trim() || project.name, bitrate, exportMode })
+          onTemplateChange(template)
+          onStart({
+            fileName: fileName.trim(),
+            bitrate,
+            exportMode,
+            template,
+          })
         }}
       >
+        <label>
+          <span>File name template</span>
+          <input
+            value={template}
+            onChange={(event) => updateTemplate(event.target.value)}
+            onBlur={() => onTemplateChange(template)}
+            disabled={running}
+            spellCheck={false}
+          />
+        </label>
+        <div className="token-row" aria-label="Template tokens">
+          {BUILD_TOKENS.map((item) => (
+            <button
+              key={item.token}
+              type="button"
+              className="chip sm"
+              onClick={() => insertToken(item.token)}
+              disabled={running}
+              title={`Insert ${item.token}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <div className="two-col">
           <label>
-            <span>File name</span>
-            <input value={fileName} onChange={(event) => setFileName(event.target.value)} disabled={running} />
+            <span>File name override</span>
+            <input
+              value={fileName}
+              onChange={(event) => setFileName(event.target.value)}
+              placeholder={renderBuildName(template, project, { bitrate })}
+              disabled={running}
+            />
           </label>
           <label>
             <span>Bitrate</span>
@@ -90,6 +146,10 @@ export function BuildDialog({
             </select>
           </label>
         </div>
+        <p className="hint">
+          Preview: <code>{previewName}</code>
+          {exportMode === 'types' ? ' · one file per type' : ''}
+        </p>
         <label>
           <span>Export</span>
           <select

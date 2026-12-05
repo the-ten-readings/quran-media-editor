@@ -11,6 +11,18 @@ export interface Chunk {
   enabled: boolean
 }
 
+export interface TranscriptCue {
+  start: number
+  end: number
+  text: string
+}
+
+export interface TrackTranscript {
+  fileName: string
+  importedAt: string
+  cues: TranscriptCue[]
+}
+
 export interface Track {
   id: string
   role: TrackRole
@@ -27,6 +39,7 @@ export interface Track {
   gainDb: number
   hasPeaks: boolean
   chunks: Chunk[]
+  transcript?: TrackTranscript | null
   createdAt: string
   updatedAt: string
 }
@@ -71,6 +84,7 @@ export interface Settings {
   defaultFit: boolean
   fadeMs: number
   buildBitrate: number
+  buildTemplate: string
 }
 
 export interface Project {

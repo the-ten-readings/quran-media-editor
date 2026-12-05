@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { CHUNK_TYPES } from './config.js'
+import { CHUNK_TYPES, DEFAULT_SETTINGS } from './config.js'
 import { clamp, httpError, nowIso, round } from './util.js'
 
 export function sanitizeChunks(input, duration) {
@@ -37,7 +37,7 @@ export function sanitizeOutputItems(input, project) {
     const start = clamp(Number(item.start) || 0, 0, track.duration)
     const end = clamp(Number(item.end) || 0, 0, track.duration)
     if (end - start < 0.02) continue
-    const fit = Boolean(item.fit) && Number(item.fitTarget) > 0.05
+    const fitTarget = Number(item.fitTarget) > 0.05 ? round(Number(item.fitTarget), 3) : null
     items.push({
       id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : crypto.randomUUID(),
       trackId: track.id,
@@ -46,8 +46,8 @@ export function sanitizeOutputItems(input, project) {
       end: round(end, 3),
       type: CHUNK_TYPES.includes(item.type) ? item.type : 'other',
       text: String(item.text ?? '').slice(0, 4000),
-      fit,
-      fitTarget: fit ? round(Number(item.fitTarget), 3) : null,
+      fit: Boolean(item.fit) && fitTarget !== null,
+      fitTarget,
       fallback: Boolean(item.fallback),
       sourceIndex: Number.isInteger(item.sourceIndex) ? item.sourceIndex : null,
     })
@@ -170,6 +170,10 @@ export function applyOutput(project, { items, mode = null, types = null, mapping
 }
 
 export function decorateProject(project) {
+  project.settings = { ...DEFAULT_SETTINGS, ...(project.settings || {}) }
+  if (typeof project.settings.buildTemplate !== 'string' || !project.settings.buildTemplate.trim()) {
+    project.settings.buildTemplate = DEFAULT_SETTINGS.buildTemplate
+  }
   const latestTrack = project.tracks.reduce((max, track) => ((track.updatedAt || '') > max ? track.updatedAt : max), '')
   const output = project.output || { items: [], createdAt: null }
   project.output = output

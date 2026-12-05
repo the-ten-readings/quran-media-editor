@@ -67,6 +67,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null)
   const [selectedChunk, setSelectedChunk] = useState<{ trackId: string; chunkId: string } | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [selectionStep, setSelectionStep] = useState(2)
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
   const [activePlayTrack, setActivePlayTrack] = useState<string | null>(null)
   const [zooms, setZooms] = useState<Record<string, number | null>>({})
@@ -86,6 +87,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const playheads = useRef<Record<string, number>>({})
   const lastClickedRef = useRef<string | null>(null)
   const historyRef = useRef<HistoryEntry[]>([])
+  const activeTrackIdRef = useRef<string | null>(null)
+  const activePlayTrackRef = useRef<string | null>(null)
+  const dialogRef = useRef<DialogState>(null)
+  const resultTransportRef = useRef<{ toggle: () => void; isPlaying: () => boolean } | null>(null)
+  const selectStepRef = useRef<(direction: 'end' | 'start') => void>(() => {})
+  const extendSelectionRef = useRef<(direction: -1 | 1) => void>(() => {})
 
   const dirtyTracks = useRef(new Set<string>())
   const saveTimers = useRef(new Map<string, number>())
@@ -188,6 +195,10 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const selectedTrack = project?.tracks.find((track) => track.id === selectedChunk?.trackId) ?? null
   const selectedChunkValue = selectedTrack?.chunks.find((chunk) => chunk.id === selectedChunk?.chunkId) ?? null
   const selectedItem = project?.output.items.find((item) => item.id === selectedItemId) ?? null
+
+  activeTrackIdRef.current = activeTrackId
+  activePlayTrackRef.current = activePlayTrack
+  dialogRef.current = dialog
 
   /* --------------------------------------------------------------- saving */
 
@@ -404,6 +415,107 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     })
   }
 
+  function selectionAnchor() {
+    const current = projectRef.current
+    const trackId = selectedChunk?.trackId ?? activeTrackIdRef.current
+    const track = current?.tracks.find((item) => item.id === trackId)
+    if (!track) return null
+    const chunkId = selectedChunk?.chunkId ?? lastClickedRef.current
+    const index = chunkId ? track.chunks.findIndex((chunk) => chunk.id === chunkId) : -1
+    if (index < 0) return null
+    return { track, index }
+  }
+
+  function selectStep(direction: 'end' | 'start') {
+    const anchor = selectionAnchor()
+    if (!anchor) return
+    const step = Math.max(1, Math.min(50, Math.floor(selectionStep) || 1))
+    const ids: string[] = []
+    if (direction === 'end') {
+      for (let index = anchor.index; index < anchor.track.chunks.length; index += step) {
+        ids.push(anchor.track.chunks[index].id)
+      }
+    } else {
+      for (let index = anchor.index; index >= 0; index -= step) {
+        ids.push(anchor.track.chunks[index].id)
+      }
+    }
+    setSelectedIds(new Set(ids))
+    setActiveTrackId(anchor.track.id)
+    lastClickedRef.current = anchor.track.chunks[anchor.index].id
+    setSelectedChunk({ trackId: anchor.track.id, chunkId: anchor.track.chunks[anchor.index].id })
+    setSelectedItemId(null)
+  }
+
+  function extendSelection(direction: -1 | 1) {
+    const anchor = selectionAnchor()
+    if (!anchor) return
+    const target = anchor.index + direction
+    if (target < 0 || target >= anchor.track.chunks.length) return
+    const from = Math.min(anchor.index, target)
+    const to = Math.max(anchor.index, target)
+    const range = anchor.track.chunks.slice(from, to + 1).map((chunk) => chunk.id)
+    setSelectedIds((current) => new Set([...current, ...range]))
+    setActiveTrackId(anchor.track.id)
+    setSelectedChunk({ trackId: anchor.track.id, chunkId: anchor.track.chunks[target].id })
+    setSelectedItemId(null)
+  }
+
+  selectStepRef.current = selectStep
+  extendSelectionRef.current = extendSelection
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      if (dialogRef.current) return
+      if (event.defaultPrevented) return
+
+      if ((event.code === 'Space' || event.key === ' ') && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (tag === 'BUTTON') return
+        event.preventDefault()
+        const playing = [...waveApis.current.entries()].find(([, api]) => api.isPlaying())
+        if (playing) {
+          playing[1].toggle()
+          return
+        }
+        const transport = resultTransportRef.current
+        if (transport?.isPlaying()) {
+          transport.toggle()
+          return
+        }
+        const trackId = activePlayTrackRef.current || activeTrackIdRef.current
+        const inResult = Boolean(target?.closest?.('.program-timeline'))
+        if (inResult) transport?.toggle()
+        else if (trackId) waveApis.current.get(trackId)?.toggle()
+        else transport?.toggle()
+        return
+      }
+
+      if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        selectStepRef.current(event.key === 'ArrowDown' ? 'end' : 'start')
+        return
+      }
+
+      if (event.shiftKey && !event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        extendSelectionRef.current(event.key === 'ArrowDown' ? 1 : -1)
+        return
+      }
+
+      if (event.key === 'PageDown' || event.key === 'PageUp') {
+        const trackId = activeTrackIdRef.current
+        if (!trackId) return
+        event.preventDefault()
+        waveApis.current.get(trackId)?.page(event.key === 'PageDown' ? 1 : -1)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   function changeBoundary(trackId: string, chunkId: string, side: 'start' | 'end', value: number) {
     pushHistory(trackId)
     const next = mutate((current) => {
@@ -563,6 +675,23 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     const current = projectRef.current
     const track = current?.tracks.find((item) => item.id === trackId)
     if (!current || !track) return
+    if (track.chunks.length === 0) {
+      if (!(time > 0.03 && time < track.duration - 0.03)) {
+        pushToast('Place the playhead inside the track first.', 'error')
+        return
+      }
+      const newId = crypto.randomUUID()
+      pushHistory(trackId)
+      updateChunks(trackId, () => [
+        { id: crypto.randomUUID(), start: 0, end: round(time), type: 'other', text: '', enabled: true },
+        { id: newId, start: round(time), end: round(track.duration), type: 'other', text: '', enabled: true },
+      ])
+      lastClickedRef.current = newId
+      setSelectedIds(new Set([newId]))
+      setSelectedChunk({ trackId, chunkId: newId })
+      setSelectedItemId(null)
+      return
+    }
     const index = track.chunks.findIndex((chunk) => time > chunk.start + 0.03 && time < chunk.end - 0.03)
     if (index < 0) {
       pushToast('Place the playhead inside a chunk first.', 'error')
@@ -836,6 +965,36 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     saveOutputSoon()
   }
 
+  function setOutputFit(fit: boolean) {
+    mutate((current) => {
+      const replacementIds = new Set(
+        current.tracks.filter((track) => track.role === 'replacement').map((track) => track.id),
+      )
+      if (!replacementIds.size) return current
+      const source = current.tracks.find((track) => track.role === 'source')
+      const sourceSlots = source
+        ? [...source.chunks].filter((chunk) => chunk.enabled).sort((a, b) => a.start - b.start)
+        : []
+      return {
+        ...current,
+        output: {
+          ...current.output,
+          items: current.output.items.map((item) => {
+            if (!replacementIds.has(item.trackId)) return item
+            const slot = sourceSlots[item.sourceIndex ?? -1]
+            const fallbackTarget = slot ? round(slot.end - slot.start) : item.fitTarget
+            return {
+              ...item,
+              fit,
+              fitTarget: fit ? item.fitTarget ?? fallbackTarget ?? null : item.fitTarget,
+            }
+          }),
+        },
+      }
+    })
+    saveOutputSoon()
+  }
+
   function removeOutputItem(itemId: string) {
     mutate((current) => ({
       ...current,
@@ -920,6 +1079,25 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
 
   function setTrackZoom(trackId: string, value: number | null) {
     setZooms((current) => ({ ...current, [trackId]: value }))
+  }
+
+  async function regeneratePeaks(trackId: string) {
+    const current = projectRef.current
+    if (!current) return
+    try {
+      await flushAllSaves()
+      pushToast('Rebuilding the waveform…')
+      const data = await api.regeneratePeaks(current.id, trackId)
+      peaksRef.current = {
+        ...peaksRef.current,
+        [trackId]: { duration: data.duration, peaks: data.peaks, peaksPerSecond: data.peaksPerSecond },
+      }
+      setPeaks(peaksRef.current)
+      receiveProject(data.project)
+      pushToast('Waveform rebuilt from the audio file.', 'success')
+    } catch (err) {
+      reportError(err)
+    }
   }
 
   function setTrackSpeed(trackId: string, value: number) {
@@ -1071,6 +1249,9 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onBulkToggle={bulkToggle}
           onBulkMerge={bulkMerge}
           onAddToOutput={addSelectedToOutput}
+          selectionStep={selectionStep}
+          onSelectionStepChange={setSelectionStep}
+          onStepSelect={selectStep}
           onOpenSplit={() => {
             if (activeTrackId) setDialog({ kind: 'split', trackId: activeTrackId })
           }}
@@ -1134,6 +1315,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     onSplit={() => splitTrackAtPlayhead(track.id)}
                     onSplitAt={(time) => splitAt(track.id, time)}
                     onImport={() => setDialog({ kind: 'split', trackId: track.id })}
+                    onRegeneratePeaks={() => void regeneratePeaks(track.id)}
                     onSelectChunk={(chunkId) => activateChunk(track.id, chunkId, false)}
                     onBoundary={(chunkId, side, value) => changeBoundary(track.id, chunkId, side, value)}
                     onPlayStart={(trackId) => setActivePlayTrack(trackId)}
@@ -1226,6 +1408,10 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             }}
             onItemMove={moveOutputItem}
             onItemOpenChunk={openItemChunk}
+            onFitAll={setOutputFit}
+            onTransport={(transport) => {
+              resultTransportRef.current = transport
+            }}
             onBuild={() => {
               setBuildJob(null)
               setBuildResult(null)
@@ -1304,6 +1490,9 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onClose={() => setDialog(null)}
           onStart={startBuild}
           onDeleteBuild={(build) => void deleteBuild(build)}
+          onTemplateChange={(template) =>
+            void patchProject({ settings: { ...project.settings, buildTemplate: template } })
+          }
         />
       )}
 

@@ -16,6 +16,8 @@ interface Props {
   onItemRemove: () => void
   onItemMove: (direction: -1 | 1) => void
   onItemOpenChunk: () => void
+  onFitAll: (fit: boolean) => void
+  onTransport: (transport: { toggle: () => void; isPlaying: () => boolean } | null) => void
 }
 
 interface Segment {
@@ -53,6 +55,41 @@ function RewindIcon() {
   )
 }
 
+function FitTargetInput({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState(value.toFixed(2))
+
+  useEffect(() => {
+    setDraft(value.toFixed(2))
+  }, [value])
+
+  const commit = () => {
+    const next = Number(draft)
+    if (Number.isFinite(next) && next >= 0.05) onCommit(Math.round(next * 1000) / 1000)
+    else setDraft(value.toFixed(2))
+  }
+
+  return (
+    <input
+      className="fit-target-input"
+      type="number"
+      min={0.05}
+      step={0.05}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commit()
+          event.currentTarget.blur()
+        }
+      }}
+      aria-label="Fit target in seconds"
+      title="Fit target in seconds"
+    />
+  )
+}
+
 export function OutputPanel({
   project,
   selectedItemId,
@@ -65,6 +102,8 @@ export function OutputPanel({
   onItemRemove,
   onItemMove,
   onItemOpenChunk,
+  onFitAll,
+  onTransport,
 }: Props) {
   const items = project.output.items
   const [dragFrom, setDragFrom] = useState<number | null>(null)
@@ -187,6 +226,16 @@ export function OutputPanel({
     else play()
   }
 
+  const transportApiRef = useRef({ toggle: togglePlay, isPlaying: () => playingRef.current })
+  transportApiRef.current = { toggle: togglePlay, isPlaying: () => playingRef.current }
+  const onTransportRef = useRef(onTransport)
+  onTransportRef.current = onTransport
+  useEffect(() => {
+    onTransportRef.current(transportApiRef.current)
+    return () => onTransportRef.current(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   function seekTo(time: number, keepPlaying: boolean) {
     const clamped = Math.max(0, Math.min(time, totalRef.current))
     cancelLoop()
@@ -262,6 +311,12 @@ export function OutputPanel({
   const sourceTrack = project.tracks.find((track) => track.role === 'source')
   const hasSourceChunks = Boolean(sourceTrack && sourceTrack.chunks.length > 0)
   const hasReplacement = project.tracks.some((track) => track.role === 'replacement')
+  const replacementIds = new Set(
+    project.tracks.filter((track) => track.role === 'replacement').map((track) => track.id),
+  )
+  const replacementItems = items.filter((item) => replacementIds.has(item.trackId))
+  const fitCount = replacementItems.filter((item) => item.fit).length
+  const allFit = replacementItems.length > 0 && fitCount === replacementItems.length
   const progress = total > 0 ? Math.min(100, (cursor / total) * 100) : 0
   const activeSegment =
     segments.find((segment) => cursor >= segment.offset && cursor < segment.offset + segment.duration) ?? null
@@ -270,6 +325,7 @@ export function OutputPanel({
     : null
   const selectedItem = selectedItemId ? items.find((item) => item.id === selectedItemId) ?? null : null
   const selectedIndex = selectedItem ? items.findIndex((item) => item.id === selectedItem.id) : -1
+  const selectedIsReplacement = Boolean(selectedItem && replacementIds.has(selectedItem.trackId))
   const scaleTicks = total > 0 ? [0, 0.25, 0.5, 0.75, 1] : []
 
   return (
@@ -282,6 +338,15 @@ export function OutputPanel({
           {project.output.stale && <span className="flag warn">needs rebuild</span>}
         </div>
         <div className="output-actions">
+          <button
+            type="button"
+            className={`btn sm ${allFit ? 'active' : ''}`}
+            onClick={() => onFitAll(!allFit)}
+            disabled={!replacementItems.length}
+            title="Toggle fitting every replacement to its source slot"
+          >
+            {allFit ? 'Fit all on' : fitCount > 0 ? `Fit ${fitCount}/${replacementItems.length}` : 'Fit all'}
+          </button>
           <button type="button" className="btn sm primary" onClick={onBuild} disabled={!items.length}>
             Build MP3
           </button>
@@ -427,7 +492,7 @@ export function OutputPanel({
               seekTo(ratio * total, playingRef.current)
             }}
             onKeyDown={(event) => {
-              if (event.key === ' ' || event.key === 'Enter') {
+              if (event.key === 'Enter') {
                 event.preventDefault()
                 togglePlay()
               } else if (event.key === 'ArrowLeft') {
@@ -546,14 +611,23 @@ export function OutputPanel({
                 >
                   Later →
                 </button>
-                <button
-                  type="button"
-                  className={`btn xs ${selectedItem.fit ? 'active' : ''}`}
-                  onClick={() => onItemChange({ fit: !selectedItem.fit })}
-                  title="Fit this replacement to its slot"
-                >
-                  {selectedItem.fit ? 'Fit on' : 'Fit'}
-                </button>
+                {selectedIsReplacement && (
+                  <>
+                    <button
+                      type="button"
+                      className={`btn xs ${selectedItem.fit ? 'active' : ''}`}
+                      onClick={() => onItemChange({ fit: !selectedItem.fit })}
+                      title="Fit this replacement to its slot"
+                    >
+                      {selectedItem.fit ? 'Fit on' : 'Fit'}
+                    </button>
+                    <FitTargetInput
+                      value={selectedItem.fitTarget ?? selectedItem.end - selectedItem.start}
+                      onCommit={(value) => onItemChange({ fit: true, fitTarget: value })}
+                    />
+                    <span className="muted fit-target-unit">s</span>
+                  </>
+                )}
                 <button type="button" className="btn xs" onClick={onItemOpenChunk}>
                   Open chunk
                 </button>

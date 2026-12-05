@@ -18,9 +18,13 @@ export const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga'
 
 export const CHUNK_TYPES = ['verse', 'tafsir', 'intro', 'outro', 'other']
 
+export const DEFAULT_BUILD_TEMPLATE =
+  '{date}-{project_name}-{replacement_variant}-{replacement_label}'
+
 export const DEFAULT_SETTINGS = {
   replaceTypes: ['verse'],
   defaultFit: true,
   fadeMs: 8,
   buildBitrate: 192,
+  buildTemplate: DEFAULT_BUILD_TEMPLATE,
 }

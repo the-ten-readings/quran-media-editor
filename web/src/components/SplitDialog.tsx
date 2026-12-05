@@ -20,6 +20,7 @@ export function SplitDialog({
   const [type, setType] = useState<ChunkType>('verse')
   const [threshold, setThreshold] = useState(-35)
   const [minSilence, setMinSilence] = useState(0.6)
+  const [preserveTypes, setPreserveTypes] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -33,7 +34,20 @@ export function SplitDialog({
     setBusy(true)
     setError(null)
     try {
-      const project = await api.importTranscript(projectId, track.id, file, type)
+      const project = await api.importTranscript(projectId, track.id, file, type, preserveTypes)
+      onApplied(project)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  const runSavedTranscript = async () => {
+    if (!window.confirm('Re-apply the saved transcript cues? Existing chunk types are kept where they overlap.')) return
+    setBusy(true)
+    setError(null)
+    try {
+      const project = await api.applyTranscript(projectId, track.id, type, preserveTypes)
       onApplied(project)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -104,6 +118,19 @@ export function SplitDialog({
 
       {tab === 'transcript' ? (
         <form id="split-transcript-form" className="form-stack" onSubmit={runTranscript}>
+          {track.transcript && track.transcript.cues.length > 0 && (
+            <div className="saved-transcript">
+              <div>
+                <strong>Saved transcript</strong>
+                <span className="muted">
+                  {track.transcript.fileName} · {track.transcript.cues.length} cues
+                </span>
+              </div>
+              <button type="button" className="btn sm" onClick={runSavedTranscript} disabled={busy}>
+                Re-apply saved cues
+              </button>
+            </div>
+          )}
           <label className="file-field">
             <span>Transcript file</span>
             <input
@@ -116,9 +143,19 @@ export function SplitDialog({
           </label>
           <p className="hint">
             Accepts SRT, WebVTT, Whisper JSON, or a JSON array with start/end cues. Each cue becomes one chunk, and
-            cuts land in the middle of the silence between cues.
+            cuts land in the middle of the silence between cues. The cues are stored on the track, so you can re-apply
+            them later without uploading the file again.
           </p>
           {typePicker}
+          <label className="check-inline">
+            <input
+              type="checkbox"
+              checked={preserveTypes}
+              onChange={(event) => setPreserveTypes(event.target.checked)}
+              disabled={busy}
+            />
+            Keep the types and exclusions of chunks that overlap the new cuts
+          </label>
         </form>
       ) : (
         <form id="split-silence-form" className="form-stack" onSubmit={runSilence}>

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
+import { CHUNK_TYPES } from './config.js'
 import { httpError, round } from './util.js'
 
 export function parseTime(value) {
@@ -124,7 +125,7 @@ export function parseTranscript(text, filename, duration) {
 }
 
 /** Turn cues into a contiguous partition of the track, cutting in the middle of gaps. */
-export function cuesToChunks(cues, duration, type) {
+export function cuesToChunks(cues, duration, type, existingChunks = [], { preserveTypes = false } = {}) {
   const sorted = cues
     .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end))
     .sort((a, b) => a.start - b.start)
@@ -155,14 +156,35 @@ export function cuesToChunks(cues, duration, type) {
     }
     const cue = sorted[cueIndex]
     const cueMid = cue ? (cue.start + cue.end) / 2 : Number.POSITIVE_INFINITY
-    chunks.push({
+    const chunk = {
       id: crypto.randomUUID(),
       start: round(start, 3),
       end: round(end, 3),
       type,
       text: cue && cueMid >= start && cueMid < end ? cue.text || '' : '',
       enabled: true,
-    })
+    }
+
+    if (preserveTypes && existingChunks.length) {
+      // Keep manually assigned types/enabled flags when re-applying the same
+      // transcript over chunks that already exist.
+      let best = null
+      let bestOverlap = 0
+      for (const old of existingChunks) {
+        const overlap = Math.min(chunk.end, old.end) - Math.max(chunk.start, old.start)
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap
+          best = old
+        }
+      }
+      if (best && bestOverlap >= Math.min(chunk.end - chunk.start, best.end - best.start) * 0.35) {
+        chunk.type = CHUNK_TYPES.includes(best.type) ? best.type : chunk.type
+        chunk.enabled = best.enabled !== false
+        if (!chunk.text && best.text) chunk.text = best.text
+      }
+    }
+
+    chunks.push(chunk)
   }
   return chunks
 }

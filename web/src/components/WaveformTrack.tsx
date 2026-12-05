@@ -14,6 +14,8 @@ export interface WaveformApi {
   setTime: (time: number) => void
   toggle: () => void
   pause: () => void
+  isPlaying: () => boolean
+  page: (direction: -1 | 1) => void
 }
 
 interface Props {
@@ -38,6 +40,7 @@ interface Props {
   onSplit: () => void
   onSplitAt: (time: number) => void
   onImport: () => void
+  onRegeneratePeaks: () => void
   onSpeedChange: (speed: number) => void
   onPlayingAreaChange: (area: { start: number; end: number } | null) => void
   onPlayEndModeChange: (mode: PlayEndMode) => void
@@ -68,29 +71,68 @@ function wordsOf(text: string) {
   return { first: words[0], last: words.length > 1 ? words[words.length - 1] : '' }
 }
 
-function buildRegionContent(chunk: Chunk, index: number, mode: 'dark' | 'light') {
+function typeOrdinalAt(chunks: Chunk[], index: number) {
+  const type = chunks[index]?.type
+  if (!type) return 0
+  let count = 0
+  for (let cursor = 0; cursor <= index; cursor++) {
+    if (chunks[cursor].type === type) count += 1
+  }
+  return count
+}
+
+function buildRegionContent(
+  chunk: Chunk,
+  index: number,
+  typeOrdinal: number,
+  mode: 'dark' | 'light',
+) {
   const { first, last } = wordsOf(chunk.text)
   const textColor = mode === 'dark' ? 'rgba(242, 240, 234, 0.9)' : 'rgba(29, 27, 23, 0.9)'
-  const dimColor = mode === 'dark' ? 'rgba(242, 240, 234, 0.56)' : 'rgba(29, 27, 23, 0.62)'
+  const dimColor = mode === 'dark' ? 'rgba(242, 240, 234, 0.62)' : 'rgba(29, 27, 23, 0.66)'
   const element = document.createElement('div')
   element.style.cssText =
     'position:absolute;top:0;bottom:20px;left:1px;right:1px;display:flex;flex-direction:column;' +
     'justify-content:space-between;padding:5px 6px;overflow:hidden;pointer-events:none;' +
     'user-select:none;box-sizing:border-box;'
+  // Wavesurfer stacks overlapping region content by writing margin-top; keep our
+  // labels pinned to the top of their own chunk.
+  element.style.setProperty('margin-top', '0', 'important')
+  element.title = chunk.text || ''
+
   const top = document.createElement('div')
   top.style.cssText =
-    `display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;` +
-    `font:600 9.5px/1.15 var(--font-display);color:${textColor};letter-spacing:0.01em;`
-  top.textContent = `${index + 1} · ${TYPE_META[chunk.type].label}`
+    'display:flex;align-items:center;justify-content:space-between;gap:6px;white-space:nowrap;' +
+    `overflow:hidden;font:600 9.5px/1.15 var(--font-display);color:${textColor};letter-spacing:0.01em;`
+  const sNumber = document.createElement('span')
+  sNumber.style.cssText = 'overflow:hidden;text-overflow:ellipsis;'
+  sNumber.textContent = `S${index + 1}`
+  const typeNumber = document.createElement('span')
+  typeNumber.style.cssText = 'overflow:hidden;text-overflow:ellipsis;text-align:right;'
+  typeNumber.textContent = `${chunk.type}-${typeOrdinal}`
+  top.appendChild(sNumber)
+  top.appendChild(typeNumber)
   element.appendChild(top)
+
   if (first) {
-    const bottom = document.createElement('div')
-    bottom.style.cssText =
-      `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;` +
+    // Put the first words against the left separator and the last words
+    // against the right separator, so they read as two independent labels.
+    const labelCss =
+      'position:absolute;bottom:4px;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
       `font:500 9.5px/1.25 var(--font-body);color:${dimColor};`
-    bottom.setAttribute('dir', 'auto')
-    bottom.textContent = last && last !== first ? `${first} … ${last}` : first
-    element.appendChild(bottom)
+    const firstSpan = document.createElement('span')
+    firstSpan.style.cssText = `${labelCss}left:6px;text-align:start;`
+    firstSpan.setAttribute('dir', 'auto')
+    firstSpan.textContent = first
+    element.appendChild(firstSpan)
+
+    if (last && last !== first) {
+      const lastSpan = document.createElement('span')
+      lastSpan.style.cssText = `${labelCss}right:6px;text-align:end;`
+      lastSpan.setAttribute('dir', 'auto')
+      lastSpan.textContent = last
+      element.appendChild(lastSpan)
+    }
   }
   return element
 }
@@ -99,6 +141,15 @@ function buildPlayingAreaStyles(mode: 'dark' | 'light') {
   const accent = mode === 'dark' ? '#c8912f' : '#9c5c2b'
   const fill = mode === 'dark' ? 'rgba(200, 145, 47, 0.17)' : 'rgba(156, 92, 43, 0.14)'
   return { accent, fill }
+}
+
+/** Actual rendered pixels per second, including when the zoom prop is stale. */
+function measurePxPerSec(ws: WaveSurfer, fallbackDuration: number) {
+  const duration = ws.getDuration() || fallbackDuration
+  if (!(duration > 0)) return 0
+  const wrapper = ws.getWrapper()
+  const total = wrapper?.scrollWidth || ws.getWidth()
+  return total > 0 ? total / duration : 0
 }
 
 export function WaveformTrack({
@@ -123,6 +174,7 @@ export function WaveformTrack({
   onSplit,
   onSplitAt,
   onImport,
+  onRegeneratePeaks,
   onSpeedChange,
   onPlayingAreaChange,
   onPlayEndModeChange,
@@ -136,6 +188,7 @@ export function WaveformTrack({
   const chunkMapRef = useRef(new Map<string, Chunk>())
   const chunksRef = useRef<Chunk[]>(chunks)
   const zoomRef = useRef<number | null>(zoom)
+  const targetZoomRef = useRef<number | null>(zoom)
   const externalSeekRef = useRef(0)
   const pendingAnchorRef = useRef<{ time: number; x: number } | null>(null)
   const contentCacheRef = useRef(new Map<string, { key: string; el: HTMLElement }>())
@@ -143,6 +196,8 @@ export function WaveformTrack({
   const speedRef = useRef(speed)
   const selectionDragRef = useRef<{ start: number; current: number; pointerId: number } | null>(null)
   const suppressClickRef = useRef(0)
+  const followRef = useRef(false)
+  const durationSyncRef = useRef(0)
   const playingAreaRef = useRef(playingArea)
   const playEndModeRef = useRef(playEndMode)
   const playFixedSecondsRef = useRef(playFixedSeconds)
@@ -151,6 +206,7 @@ export function WaveformTrack({
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [ready, setReady] = useState(false)
+  const [zoomDraft, setZoomDraft] = useState<string | null>(null)
 
   const callbacks = useRef({
     onSelectChunk,
@@ -176,6 +232,7 @@ export function WaveformTrack({
   chunkMapRef.current = new Map(chunks.map((chunk) => [chunk.id, chunk]))
   chunksRef.current = chunks
   zoomRef.current = zoom
+  targetZoomRef.current = zoom
   speedRef.current = speed
   playingAreaRef.current = playingArea
   playEndModeRef.current = playEndMode
@@ -265,8 +322,8 @@ export function WaveformTrack({
       fillParent: true,
       minPxPerSec: zoomRef.current ?? 0,
       audioRate: speedRef.current,
-      autoScroll: true,
-      autoCenter: true,
+      autoScroll: false,
+      autoCenter: false,
       dragToSeek: true,
       peaks: [peaks.peaks],
       duration: peaks.duration || track.duration,
@@ -308,24 +365,56 @@ export function WaveformTrack({
         playbackGuardRef.current = null
         ws.pause()
       },
+      isPlaying: () => ws.isPlaying(),
+      page: (direction: -1 | 1) => {
+        const step = Math.max(80, ws.getWidth() * 0.9)
+        ws.setScroll(Math.max(0, ws.getScroll() + direction * step))
+      },
     }
+
+    const media = ws.getMediaElement()
+    const syncDuration = () => {
+      const actual = media.duration
+      const source = peaks.duration || track.duration
+      if (!(actual > 0) || !(source > 0)) return
+      if (Math.abs(actual - source) < 0.05) return
+      const signature = Math.round(actual * 1000)
+      if (durationSyncRef.current === signature) return
+      durationSyncRef.current = signature
+      const scroll = ws.getScroll()
+      const currentZoom = zoomRef.current
+      // The stored peaks cover the whole audio file, so they only need the
+      // browser's real duration. Do not pad or trim them.
+      ws.setOptions({
+        peaks: [peaks.peaks],
+        duration: actual,
+      })
+      ws.zoom(currentZoom ?? 0)
+      ws.setScroll(scroll)
+    }
+    media.addEventListener('loadedmetadata', syncDuration)
+    media.addEventListener('durationchange', syncDuration)
 
     ws.on('ready', () => {
       setReady(true)
+      syncDuration()
       ws.zoom(zoomRef.current ?? 0)
       ws.setPlaybackRate(speedRef.current)
       callbacks.current.onApi(track.id, api)
     })
     ws.on('play', () => {
+      followRef.current = true
       setPlaying(true)
       callbacks.current.onPlayStart(track.id)
     })
     ws.on('pause', () => {
       playbackGuardRef.current = null
+      followRef.current = false
       setPlaying(false)
     })
     ws.on('finish', () => {
       playbackGuardRef.current = null
+      followRef.current = false
       setPlaying(false)
     })
     ws.on('timeupdate', (value) => {
@@ -342,6 +431,21 @@ export function WaveformTrack({
         if (value < guard.start - 0.05) {
           ws.setTime(guard.start)
           return
+        }
+      }
+      if (followRef.current && ws.isPlaying()) {
+        const duration = ws.getDuration() || track.duration
+        const width = ws.getWidth()
+        const pxPerSec = measurePxPerSec(ws, duration)
+        if (width > 0 && pxPerSec > 0) {
+          const scroll = ws.getScroll()
+          const x = value * pxPerSec - scroll
+          const edge = 24
+          if (x > width - edge) {
+            ws.setScroll(Math.max(0, value * pxPerSec - edge))
+          } else if (x < edge && scroll > 0) {
+            ws.setScroll(Math.max(0, value * pxPerSec - edge))
+          }
         }
       }
       if (performance.now() < externalSeekRef.current) return
@@ -394,10 +498,14 @@ export function WaveformTrack({
     })
 
     return () => {
+      media.removeEventListener('loadedmetadata', syncDuration)
+      media.removeEventListener('durationchange', syncDuration)
       callbacks.current.onApi(track.id, null)
       ws.destroy()
       wsRef.current = null
       regionsRef.current = null
+      followRef.current = false
+      durationSyncRef.current = 0
       setReady(false)
       setPlaying(false)
       setTime(0)
@@ -417,12 +525,30 @@ export function WaveformTrack({
     if (!ws || !ready) return
     ws.zoom(zoom ?? 0)
     const anchor = pendingAnchorRef.current
-    if (anchor) {
-      pendingAnchorRef.current = null
-      const pxPerSec = zoom && zoom > 0 ? zoom : ws.getWidth() / Math.max(ws.getDuration(), 0.001)
+    if (!anchor) return
+    pendingAnchorRef.current = null
+    const applyAnchor = () => {
+      const duration = ws.getDuration() || track.duration
+      const width = ws.getWidth() || containerRef.current?.clientWidth || 1
+      const pxPerSec = zoom && zoom > 0 ? zoom : width / Math.max(duration, 0.001)
       ws.setScroll(Math.max(0, anchor.time * pxPerSec - anchor.x))
     }
-  }, [zoom, ready])
+    // Wavesurfer re-renders asynchronously after zoom; apply once now, once
+    // after the next frame, and once after layout settles so the time under
+    // the cursor stays put.
+    applyAnchor()
+    let second = 0
+    const frame = requestAnimationFrame(() => {
+      applyAnchor()
+      second = requestAnimationFrame(applyAnchor)
+    })
+    const timer = window.setTimeout(applyAnchor, 80)
+    return () => {
+      cancelAnimationFrame(frame)
+      if (second) cancelAnimationFrame(second)
+      window.clearTimeout(timer)
+    }
+  }, [zoom, ready, track.duration])
 
   useEffect(() => {
     const container = containerRef.current
@@ -433,9 +559,8 @@ export function WaveformTrack({
       if (!ws) return 0
       const rect = container.getBoundingClientRect()
       const duration = ws.getDuration() || track.duration
-      const width = ws.getWidth() || rect.width
       const x = Math.max(0, Math.min(clientX - rect.left, rect.width))
-      const pxPerSec = zoomRef.current && zoomRef.current > 0 ? zoomRef.current : width / Math.max(duration, 0.001)
+      const pxPerSec = measurePxPerSec(ws, duration)
       return Math.max(0, Math.min(duration, (ws.getScroll() + x) / Math.max(pxPerSec, 0.001)))
     }
 
@@ -447,16 +572,18 @@ export function WaveformTrack({
       const duration = ws.getDuration() || track.duration
       const width = ws.getWidth() || container.clientWidth
       const fit = width / Math.max(duration, 0.001)
-      const current = zoomRef.current && zoomRef.current > 0 ? zoomRef.current : fit
+      const current =
+        targetZoomRef.current && targetZoomRef.current > 0 ? targetZoomRef.current : fit
       const factor = Math.exp(-event.deltaY * 0.0016)
       let next = Math.max(fit, Math.min(current * factor, 3000))
       if (Math.abs(next - fit) < fit * 0.02) next = 0
-      if (next !== 0 && Math.abs(next - current) < 0.01) return
+      const nextZoom = next === 0 ? null : next
+      if (nextZoom === (targetZoomRef.current ?? null)) return
       const rect = container.getBoundingClientRect()
       const x = Math.max(0, Math.min(event.clientX - rect.left, rect.width))
-      const anchorTime = (ws.getScroll() + x) / Math.max(current, 0.001)
-      pendingAnchorRef.current = { time: anchorTime, x }
-      callbacks.current.onZoom(next === 0 ? null : next)
+      pendingAnchorRef.current = { time: timeAtX(event.clientX), x }
+      targetZoomRef.current = nextZoom
+      callbacks.current.onZoom(nextZoom)
     }
 
     const onPointerDown = (event: PointerEvent) => {
@@ -567,10 +694,14 @@ export function WaveformTrack({
           : mode === 'dark'
             ? 'rgba(143, 141, 136, 0.07)'
             : 'rgba(120, 116, 108, 0.09)'
-        const labelKey = `${index}|${chunk.type}|${chunk.text}|${chunk.enabled ? 1 : 0}|${mode}`
+        const typeOrdinal = typeOrdinalAt(currentChunks, index)
+        const labelKey = `${index}|${typeOrdinal}|${chunk.type}|${chunk.text}|${chunk.enabled ? 1 : 0}|${mode}`
         let cached = contentCacheRef.current.get(chunk.id)
         if (!cached || cached.key !== labelKey) {
-          cached = { key: labelKey, el: buildRegionContent(chunk, index, mode) }
+          cached = {
+            key: labelKey,
+            el: buildRegionContent(chunk, index, typeOrdinal, mode),
+          }
           contentCacheRef.current.set(chunk.id, cached)
         }
         const region = existing.get(chunk.id)
@@ -742,15 +873,48 @@ export function WaveformTrack({
     if (!ws) return
     const duration = ws.getDuration() || track.duration
     const fit = ws.getWidth() / Math.max(duration, 0.001)
-    const current = zoom && zoom > 0 ? zoom : fit
+    const target = targetZoomRef.current
+    const current = target && target > 0 ? target : fit
     const next = direction > 0 ? Math.max(current * 1.6, fit * 1.25) : current / 1.6
     const playhead = ws.getCurrentTime()
-    const playheadX = playhead * current - ws.getScroll()
+    const pxPerSec = measurePxPerSec(ws, duration) || fit
+    const playheadX = playhead * pxPerSec - ws.getScroll()
     pendingAnchorRef.current = {
       time: playhead,
       x: Math.max(0, Math.min(playheadX, ws.getWidth())),
     }
-    onZoom(direction < 0 && next <= fit * 1.05 ? null : Math.min(next, 3000))
+    const nextZoom = direction < 0 && next <= fit * 1.05 ? null : Math.min(next, 3000)
+    targetZoomRef.current = nextZoom
+    onZoom(nextZoom)
+  }
+
+  const pageBy = (direction: -1 | 1) => {
+    const ws = wsRef.current
+    if (!ws) return
+    const step = Math.max(80, ws.getWidth() * 0.9)
+    ws.setScroll(Math.max(0, ws.getScroll() + direction * step))
+  }
+
+  const applyZoomValue = (raw: string) => {
+    setZoomDraft(null)
+    const ws = wsRef.current
+    if (!ws) return
+    const duration = ws.getDuration() || track.duration
+    const fit = ws.getWidth() / Math.max(duration, 0.001)
+    const value = Number(raw)
+    let nextZoom: number | null = null
+    if (Number.isFinite(value) && value > 0) {
+      nextZoom = value <= fit * 1.05 ? null : Math.min(value, 3000)
+    }
+    const playhead = ws.getCurrentTime()
+    const pxPerSec = measurePxPerSec(ws, duration) || fit
+    const playheadX = playhead * pxPerSec - ws.getScroll()
+    pendingAnchorRef.current = {
+      time: playhead,
+      x: Math.max(0, Math.min(playheadX, ws.getWidth())),
+    }
+    targetZoomRef.current = nextZoom
+    onZoom(nextZoom)
   }
 
   return (
@@ -836,16 +1000,47 @@ export function WaveformTrack({
             <button type="button" onClick={() => zoomBy(-1)} title="Zoom out" aria-label="Zoom out">
               −
             </button>
-            <button
-              type="button"
-              className="zoom-value"
-              onClick={() => onZoom(null)}
-              title="Fit the whole timeline"
-            >
-              {zoom && zoom > 0 ? `${Math.round(zoom)} px/s` : 'Fit'}
-            </button>
+            <input
+              className="zoom-input"
+              type="number"
+              min={0}
+              step={1}
+              value={zoomDraft ?? (zoom && zoom > 0 ? String(Math.round(zoom)) : '')}
+              placeholder="Fit"
+              aria-label="Timeline zoom in pixels per second (empty for fit)"
+              title="Pixels per second. Enter a number, or use Fit."
+              onFocus={() => setZoomDraft(zoom && zoom > 0 ? String(Math.round(zoom)) : '')}
+              onChange={(event) => setZoomDraft(event.target.value)}
+              onBlur={(event) => applyZoomValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  applyZoomValue(event.currentTarget.value)
+                  event.currentTarget.blur()
+                }
+              }}
+            />
             <button type="button" onClick={() => zoomBy(1)} title="Zoom in" aria-label="Zoom in">
               +
+            </button>
+            <button
+              type="button"
+              className="zoom-fit"
+              onClick={() => {
+                setZoomDraft(null)
+                onZoom(null)
+              }}
+              title="Fit the whole timeline"
+            >
+              Fit
+            </button>
+          </div>
+          <div className="track-zoom track-pager" role="group" aria-label="Visible frame">
+            <button type="button" onClick={() => pageBy(-1)} title="Previous visible frame" aria-label="Previous visible frame">
+              ‹
+            </button>
+            <button type="button" onClick={() => pageBy(1)} title="Next visible frame" aria-label="Next visible frame">
+              ›
             </button>
           </div>
           <label className="track-speed" title="Playback speed for this timeline">
@@ -866,6 +1061,14 @@ export function WaveformTrack({
           </button>
           <button type="button" className="btn xs" onClick={onImport} title="Import a transcript or split on pauses">
             Import
+          </button>
+          <button
+            type="button"
+            className="btn xs"
+            onClick={onRegeneratePeaks}
+            title="Rebuild the waveform peaks from the audio file"
+          >
+            Wave
           </button>
         </div>
       </header>

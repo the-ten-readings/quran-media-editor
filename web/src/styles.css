@@ -948,6 +948,20 @@ label > span:first-child {
   min-width: 0;
 }
 
+.step-select {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 14px 10px;
+}
+
+.step-select input {
+  width: 52px;
+  height: 28px;
+  font-size: 12px;
+  text-align: center;
+}
+
 .bulk-bar {
   position: sticky;
   top: 0;
@@ -1330,6 +1344,39 @@ label > span:first-child {
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.track-zoom .zoom-input {
+  width: 58px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  -moz-appearance: textfield;
+}
+
+.track-zoom .zoom-input::-webkit-outer-spin-button,
+.track-zoom .zoom-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.track-zoom .zoom-input:focus-visible {
+  outline: none;
+  background: var(--panel-3);
+}
+
+.track-zoom .zoom-fit {
+  border-left: 1px solid var(--line);
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 .track-speed {
@@ -1984,6 +2031,50 @@ label > span:first-child {
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 6%, var(--panel-2));
+}
+
+.fit-target-input {
+  width: 66px;
+  height: 26px;
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.fit-target-unit {
+  font-size: 11px;
+  margin-left: -4px;
+}
+
+.token-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -4px;
+}
+
+.saved-transcript {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.saved-transcript > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.saved-transcript .muted {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --------------------------------------------------------------- inspector */
