@@ -181,33 +181,46 @@ export function WaveformTrack({
   playEndModeRef.current = playEndMode
   playFixedSecondsRef.current = playFixedSeconds
 
-  const resolveAreaEnd = (area: { start: number; end: number }) => {
+  const resolvePlaybackRange = () => {
     const ws = wsRef.current
-    const duration = ws?.getDuration() || track.duration
-    let end = area.end
+    if (!ws) return null
+    const duration = ws.getDuration() || track.duration
+    const area = playingAreaRef.current
+    const hasArea = area !== null && area.end - area.start >= 0.01
+    const current = Math.max(0, Math.min(ws.getCurrentTime(), duration))
+    const start = area && hasArea
+      ? current >= area.start - 0.001 && current < area.end - 0.02
+        ? current
+        : area.start
+      : current
     const endMode = playEndModeRef.current
+    let end = duration
     if (endMode === 'fixed') {
-      end = area.end + playFixedSecondsRef.current
+      end = start + playFixedSecondsRef.current
     } else if (endMode === 'chunk') {
+      const reference = area && hasArea ? area.end : start
       const chunk = chunksRef.current.find(
-        (item) => area.end >= item.start - 0.001 && area.end <= item.end + 0.001,
+        (item) => reference >= item.start - 0.001 && reference <= item.end + 0.001,
       )
-      end = chunk?.end ?? area.end
-    } else if (endMode === 'track') {
-      end = duration
+      end = chunk?.end ?? (area && hasArea ? area.end : duration)
+    } else if (endMode === 'area' && area && hasArea) {
+      end = area.end
     }
-    return Math.min(duration, Math.max(area.start + 0.05, end))
+    return {
+      start,
+      end: Math.min(duration, Math.max(start + 0.01, end)),
+      guardStart: endMode === 'fixed' ? start : area && hasArea ? area.start : 0,
+      hasArea,
+    }
   }
 
-  const playAreaPlayback = () => {
+  const playWithEndMode = () => {
     const ws = wsRef.current
-    const area = playingAreaRef.current
-    if (!ws || !area || area.end - area.start < 0.01) return
-    const end = resolveAreaEnd(area)
-    const current = ws.getCurrentTime()
-    const start = current >= area.start - 0.001 && current < end - 0.02 ? current : area.start
-    playbackGuardRef.current = { start: area.start, end }
-    void ws.play(start, end)
+    if (!ws) return
+    const range = resolvePlaybackRange()
+    if (!range) return
+    playbackGuardRef.current = { start: range.guardStart, end: range.end }
+    void ws.play(range.start, range.end)
   }
 
   const togglePlay = () => {
@@ -218,9 +231,8 @@ export function WaveformTrack({
       ws.pause()
       return
     }
-    const area = playingAreaRef.current
-    if (area && area.end - area.start >= 0.01) {
-      playAreaPlayback()
+    if (playEndModeRef.current !== 'area' || playingAreaRef.current) {
+      playWithEndMode()
       return
     }
     playbackGuardRef.current = null
@@ -775,38 +787,40 @@ export function WaveformTrack({
               </svg>
             )}
           </button>
-          {hasPlayingArea && playingArea && (
-            <div className="track-playing" title="Playing area for this timeline">
+          <div className={`track-playing ${hasPlayingArea ? 'active' : ''}`} title="Where timeline playback stops">
+            {hasPlayingArea && playingArea && (
               <span className="playing-range">
                 {formatTime(playingArea.start, { ms: false })}–{formatTime(playingArea.end, { ms: false })}
               </span>
-              <select
-                value={playEndMode}
-                onChange={(event) => onPlayEndModeChange(event.target.value as PlayEndMode)}
-                aria-label={`${track.role} playing area end`}
-                title="Where the playing area stops"
-              >
-                <option value="area">Area end</option>
-                <option value="fixed">+ time</option>
-                <option value="chunk">Chunk end</option>
-                <option value="track">Track end</option>
-              </select>
-              {playEndMode === 'fixed' && (
-                <label className="playing-fixed" title="Seconds to keep playing after the area">
-                  <input
-                    type="number"
-                    min={0.1}
-                    max={60}
-                    step={0.25}
-                    value={playFixedSeconds}
-                    onChange={(event) =>
-                      onPlayFixedSecondsChange(Math.min(60, Math.max(0.1, Number(event.target.value) || 0.1)))
-                    }
-                    aria-label="Seconds after the playing area"
-                  />
-                  <span>s</span>
-                </label>
-              )}
+            )}
+            <select
+              value={playEndMode}
+              onChange={(event) => onPlayEndModeChange(event.target.value as PlayEndMode)}
+              aria-label={`${track.role} playback end`}
+              title="Where playback stops"
+            >
+              <option value="area">Area end</option>
+              <option value="fixed">+ time</option>
+              <option value="chunk">Chunk end</option>
+              <option value="track">Track end</option>
+            </select>
+            {playEndMode === 'fixed' && (
+              <label className="playing-fixed" title="Seconds to play from the playhead">
+                <input
+                  type="number"
+                  min={0.1}
+                  max={60}
+                  step={0.25}
+                  value={playFixedSeconds}
+                  onChange={(event) =>
+                    onPlayFixedSecondsChange(Math.min(60, Math.max(0.1, Number(event.target.value) || 0.1)))
+                  }
+                  aria-label="Seconds to play from the playhead"
+                />
+                <span>s</span>
+              </label>
+            )}
+            {hasPlayingArea && (
               <button
                 type="button"
                 className="clear-playing"
@@ -816,8 +830,8 @@ export function WaveformTrack({
               >
                 ×
               </button>
-            </div>
-          )}
+            )}
+          </div>
           <div className="track-zoom" role="group" aria-label="Timeline zoom">
             <button type="button" onClick={() => zoomBy(-1)} title="Zoom out" aria-label="Zoom out">
               −

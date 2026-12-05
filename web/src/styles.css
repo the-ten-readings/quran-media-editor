@@ -1445,8 +1445,13 @@ label > span:first-child {
   gap: 4px;
   height: 30px;
   padding: 0 3px 0 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line));
+  border: 1px solid var(--line);
   border-radius: 7px;
+  background: var(--bg-deep);
+}
+
+.track-playing.active {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
   background: color-mix(in srgb, var(--accent) 7%, var(--bg-deep));
 }
 
