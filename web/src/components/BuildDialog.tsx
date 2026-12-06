@@ -229,7 +229,7 @@ export function BuildDialog({
                   <option value="none">Exclude outro</option>
                 </select>
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingTop: '20px' }}>
+              <label className="check-inline check-align-field">
                 <input
                   type="checkbox"
                   checked={includeTafsir}

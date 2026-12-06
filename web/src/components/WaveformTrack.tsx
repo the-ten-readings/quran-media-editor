@@ -230,6 +230,7 @@ export function WaveformTrack({
   const playFixedSecondsRef = useRef(playFixedSeconds)
   const playbackGuardRef = useRef<{ start: number; end: number } | null>(null)
   const playButtonRef = useRef<HTMLButtonElement | null>(null)
+  const helpRef = useRef<HTMLDivElement | null>(null)
   const activeSplitterRef = useRef<number | null>(null)
   const activePlayTrackRef = useRef(activePlayTrack)
   activePlayTrackRef.current = activePlayTrack
@@ -1113,8 +1114,18 @@ export function WaveformTrack({
       event.preventDefault()
       stepSplitterRef.current(event.key === 'ArrowRight' ? 1 : -1)
     }
+    const onPointerDown = (event: MouseEvent) => {
+      if (!showHelp) return
+      if (helpRef.current && !helpRef.current.contains(event.target as Node)) {
+        setShowHelp(false)
+      }
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+    }
   }, [hasChunks, ready, showHelp, track.id, track.role])
 
   const zoomBy = (direction: -1 | 1) => {
@@ -1322,7 +1333,7 @@ export function WaveformTrack({
           <span className={`role-chip ${track.role}`}>{track.role === 'source' ? 'Source' : 'Replacement'}</span>
           <span className="track-variant">{track.variant || 'No variant'}</span>
           {track.label && <span className="track-label" title={track.label}>{track.label}</span>}
-          <div className="track-help-wrap">
+          <div ref={helpRef} className="track-help-wrap">
             <button
               type="button"
               className={`track-help-btn ${showHelp ? 'active' : ''}`}
@@ -1483,13 +1494,12 @@ export function WaveformTrack({
               </label>
             )}
           </div>
-          <div className="track-zoom" role="group" aria-label="Timeline zoom">
+          <div className="control-group track-zoom" role="group" aria-label="Timeline zoom">
             <button type="button" onClick={() => zoomBy(-1)} title="Zoom out" aria-label="Zoom out">
               −
             </button>
             <input
               className="zoom-input"
-              style={{ width: '5.8ch', minWidth: 0 }}
               type="number"
               min={0}
               step={1}
@@ -1513,7 +1523,7 @@ export function WaveformTrack({
             </button>
             <button
               type="button"
-              className="zoom-fit"
+              className="group-pill"
               onClick={() => {
                 setZoomDraft(null)
                 targetZoomRef.current = null
@@ -1525,7 +1535,7 @@ export function WaveformTrack({
               Fit
             </button>
           </div>
-          <div className="track-zoom" role="group" aria-label={`Splitter check (±${cutSeconds}s)`}>
+          <div className="control-group track-splitter" role="group" aria-label={`Splitter check (±${cutSeconds}s)`}>
             <button
               type="button"
               disabled={!hasChunks || !ready}
@@ -1540,31 +1550,23 @@ export function WaveformTrack({
             </button>
             <button
               type="button"
-              className="zoom-fit"
+              className={`group-pill toggle-pill ${cutCheck ? 'is-active' : ''}`}
               disabled={!hasChunks || !ready}
               onClick={toggleCutCheck}
               aria-pressed={cutCheck}
-              style={
-                cutCheck
-                  ? {
-                      background: mode === 'dark' ? 'rgba(200, 145, 47, 0.24)' : 'rgba(156, 92, 43, 0.18)',
-                      color: mode === 'dark' ? '#f2f0ea' : '#1d1b17',
-                    }
-                  : undefined
-              }
               title={`Toggle ±${cutSeconds}s splitter check mode (auto-plays ±${cutSeconds}s when you adjust a cut)`}
               aria-label="Toggle splitter check mode"
             >
               ±
             </button>
-            <label className="playing-fixed" title="Seconds before and after the splitter">
+            <label className="group-num" title="Seconds before and after the splitter">
               <input
+                className="compact-num-input"
                 type="number"
                 min={0.5}
                 max={60}
                 step={0.5}
                 value={cutSeconds}
-                style={{ width: '3.8ch', minWidth: 0 }}
                 onChange={(event) => {
                   const next = Math.min(60, Math.max(0.5, Number(event.target.value) || 0.5))
                   setCutSeconds(next)
@@ -1586,13 +1588,7 @@ export function WaveformTrack({
               title={`Replay last splitter (±${cutSeconds}s)`}
               aria-label={`Replay last splitter (±${cutSeconds}s)`}
             >
-              <svg
-                viewBox="0 0 16 16"
-                width="12"
-                height="12"
-                style={{ display: 'block' }}
-                aria-hidden="true"
-              >
+              <svg className="replay-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
                 <path
                   d="M8 3a5 5 0 1 0 4.54 2.9.65.65 0 0 0-1.18.54A3.7 3.7 0 1 1 8 4.3h1.35L7.9 5.75a.65.65 0 1 0 .92.92l2.55-2.55a.65.65 0 0 0 0-.92L8.82.65a.65.65 0 0 0-.92.92L9.35 3H8Z"
                   fill="currentColor"
@@ -1613,35 +1609,27 @@ export function WaveformTrack({
             </button>
             <button
               type="button"
-              className="zoom-fit"
+              className={`group-pill toggle-pill ${saktEnabled ? 'is-active' : ''}`}
               disabled={!hasChunks || !ready}
               onClick={() => {
                 setSaktEnabled((prev) => !prev)
                 onPlayEndModeChange('splitter')
               }}
               aria-pressed={saktEnabled}
-              style={
-                saktEnabled
-                  ? {
-                      background: mode === 'dark' ? 'rgba(200, 145, 47, 0.24)' : 'rgba(156, 92, 43, 0.18)',
-                      color: mode === 'dark' ? '#f2f0ea' : '#1d1b17',
-                    }
-                  : undefined
-              }
               title={`Toggle Sakt (pause ${saktSeconds}s on splitter then resume)`}
               aria-label="Toggle Sakt pause on splitter"
             >
               Sakt
             </button>
             {saktEnabled && (
-              <label className="playing-fixed" title="Sakt pause duration in seconds">
+              <label className="group-num" title="Sakt pause duration in seconds">
                 <input
+                  className="compact-num-input"
                   type="number"
                   min={0.2}
                   max={10}
                   step={0.1}
                   value={saktSeconds}
-                  style={{ width: '3.6ch', minWidth: 0 }}
                   onChange={(event) => {
                     const next = Math.min(10, Math.max(0.2, Number(event.target.value) || 0.2))
                     setSaktSeconds(next)
@@ -1658,7 +1646,7 @@ export function WaveformTrack({
               </label>
             )}
           </div>
-          <div className="track-zoom track-pager" role="group" aria-label="Visible frame">
+          <div className="control-group track-pager" role="group" aria-label="Visible frame">
             <button type="button" onClick={() => pageBy(-1)} title="Previous visible frame" aria-label="Previous visible frame">
               ‹
             </button>
@@ -1679,20 +1667,22 @@ export function WaveformTrack({
               ))}
             </select>
           </label>
-          <button type="button" className="btn xs" onClick={onSplit} title="Split the chunk under the playhead">
-            Split
-          </button>
-          <button type="button" className="btn xs" onClick={onImport} title="Import a transcript or split on pauses">
-            Import
-          </button>
-          <button
-            type="button"
-            className="btn xs"
-            onClick={onRegeneratePeaks}
-            title="Rebuild the waveform peaks from the audio file"
-          >
-            Wave
-          </button>
+          <div className="track-action-group" role="group" aria-label="Track actions">
+            <button type="button" className="btn sm" onClick={onSplit} title="Split the chunk under the playhead">
+              Split
+            </button>
+            <button type="button" className="btn sm" onClick={onImport} title="Import a transcript or split on pauses">
+              Import
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={onRegeneratePeaks}
+              title="Rebuild the waveform peaks from the audio file"
+            >
+              Wave
+            </button>
+          </div>
         </div>
       </header>
 
