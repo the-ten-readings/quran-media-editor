@@ -78,6 +78,36 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [dialog, setDialog] = useState<DialogState>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [nameDraft, setNameDraft] = useState('')
+  const [leftOpen, setLeftOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('riwaya.sidebar.left') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [rightOpen, setRightOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('riwaya.sidebar.right') !== 'false'
+    } catch {
+      return true
+    }
+  })
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('riwaya.sidebar.left', String(leftOpen))
+    } catch {
+      // ignore storage errors
+    }
+  }, [leftOpen])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('riwaya.sidebar.right', String(rightOpen))
+    } catch {
+      // ignore storage errors
+    }
+  }, [rightOpen])
 
   const [buildJob, setBuildJob] = useState<Job | null>(null)
   const [buildResult, setBuildResult] = useState<Build[] | null>(null)
@@ -94,6 +124,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const resultTransportRef = useRef<{ toggle: () => void; isPlaying: () => boolean } | null>(null)
   const selectStepRef = useRef<(direction: 'end' | 'start') => void>(() => {})
   const extendSelectionRef = useRef<(direction: -1 | 1) => void>(() => {})
+  const toggleFocusRef = useRef<() => void>(() => {})
 
   const dirtyTracks = useRef(new Set<string>())
   const saveTimers = useRef(new Map<string, number>())
@@ -510,6 +541,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
       if (event.shiftKey && !event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault()
         extendSelectionRef.current(event.key === 'ArrowDown' ? 1 : -1)
+        return
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
+        event.preventDefault()
+        toggleFocusRef.current()
         return
       }
 
@@ -1125,7 +1162,21 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     playheads.current[trackId] = time
   }
 
+  const bothSidebarsClosed = !leftOpen && !rightOpen
+
+  function toggleFocusMode() {
+    if (leftOpen || rightOpen) {
+      setLeftOpen(false)
+      setRightOpen(false)
+    } else {
+      setLeftOpen(true)
+      setRightOpen(true)
+    }
+  }
+  toggleFocusRef.current = toggleFocusMode
+
   function openProjectSetup() {
+    setRightOpen(true)
     setSelectedChunk(null)
     setSelectedIds(new Set())
     setSelectedItemId(null)
@@ -1189,6 +1240,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     <div className="editor">
       <header className="editor-bar">
         <Brand onClick={onBack} />
+        <span className="bar-divider" aria-hidden="true" />
         <div className="editor-title">
           <input
             className="project-name-input"
@@ -1201,10 +1253,64 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             aria-label="Project name"
           />
           <span className={`save-state ${saveState}`}>
+            <span className="save-dot" aria-hidden="true" />
             {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Save failed' : 'Saved'}
           </span>
         </div>
         <div className="editor-actions">
+          <div className="panel-toggles" role="group" aria-label="Workspace panels">
+            <button
+              type="button"
+              className={`panel-toggle-btn ${leftOpen ? 'active' : ''}`}
+              onClick={() => setLeftOpen((v) => !v)}
+              aria-pressed={leftOpen}
+              title={leftOpen ? 'Hide chunks sidebar' : 'Show chunks sidebar'}
+              aria-label={leftOpen ? 'Hide chunks sidebar' : 'Show chunks sidebar'}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" strokeWidth="1.4" />
+                {leftOpen && <rect x="2.5" y="3.5" width="2.5" height="9" rx="0.5" fill="currentColor" opacity="0.45" />}
+              </svg>
+              <span>Chunks</span>
+            </button>
+            <button
+              type="button"
+              className={`panel-toggle-btn ${bothSidebarsClosed ? 'active' : ''}`}
+              onClick={toggleFocusMode}
+              aria-pressed={bothSidebarsClosed}
+              title={bothSidebarsClosed ? 'Restore sidebars (Ctrl+\\)' : 'Expand center workspace (Ctrl+\\)'}
+              aria-label={bothSidebarsClosed ? 'Restore sidebars' : 'Expand center workspace'}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M2.5 5.5V2.5h3M13.5 5.5V2.5h-3M2.5 10.5v3h3M13.5 10.5v3h-3"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Expand</span>
+            </button>
+            <button
+              type="button"
+              className={`panel-toggle-btn ${rightOpen ? 'active' : ''}`}
+              onClick={() => setRightOpen((v) => !v)}
+              aria-pressed={rightOpen}
+              title={rightOpen ? 'Hide inspector sidebar' : 'Show inspector sidebar'}
+              aria-label={rightOpen ? 'Hide inspector sidebar' : 'Show inspector sidebar'}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                <line x1="10" y1="2.5" x2="10" y2="13.5" stroke="currentColor" strokeWidth="1.4" />
+                {rightOpen && <rect x="11" y="3.5" width="2.5" height="9" rx="0.5" fill="currentColor" opacity="0.45" />}
+              </svg>
+              <span>Inspector</span>
+            </button>
+          </div>
+          <span className="bar-divider" aria-hidden="true" />
           <button type="button" className="btn sm" onClick={onBack}>
             Projects
           </button>
@@ -1244,7 +1350,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
         </div>
       </header>
 
-      <div className="editor-grid">
+      <div className={`editor-grid${!leftOpen ? ' left-closed' : ''}${!rightOpen ? ' right-closed' : ''}`}>
         <ChunkList
           tracks={project.tracks}
           activeTrackId={activeTrackId}
@@ -1272,14 +1378,15 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onOpenSplit={() => {
             if (activeTrackId) setDialog({ kind: 'split', trackId: activeTrackId })
           }}
+          onCollapse={() => setLeftOpen(false)}
         />
 
         <main className="editor-main">
           <div className="editor-toolbar">
             <div className="toolbar-left">
               <span className="hint toolbar-hint">
-                Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Ctrl+double-click to split · drag a chunk
-                edge to cut.
+                <kbd>Ctrl</kbd>+<kbd>Scroll</kbd> zoom · <kbd>Ctrl</kbd>+<kbd>Drag</kbd> play area ·{' '}
+                <kbd>Ctrl</kbd>+<kbd>Dbl-Click</kbd> split · <kbd>Ctrl</kbd>+<kbd>\</kbd> expand center
               </span>
             </div>
             <div className="type-legend" aria-label="Chunk type colors">
@@ -1473,6 +1580,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onPatchTrack={patchTrack}
           onDeleteTrack={deleteTrack}
           onOpenAddTrack={(role) => setDialog({ kind: 'add', role })}
+          onCollapse={() => setRightOpen(false)}
         />
       </div>
 

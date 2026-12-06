@@ -23,6 +23,7 @@ interface Props {
   onSelectionStepChange: (step: number) => void
   onStepSelect: (direction: 'end' | 'start') => void
   onOpenSplit: () => void
+  onCollapse?: () => void
 }
 
 export function ChunkList({
@@ -45,6 +46,7 @@ export function ChunkList({
   onSelectionStepChange,
   onStepSelect,
   onOpenSplit,
+  onCollapse,
 }: Props) {
   const [filter, setFilter] = useState<ChunkType | 'all'>('all')
   const [query, setQuery] = useState('')
@@ -83,6 +85,26 @@ export function ChunkList({
       <aside className="chunk-pane">
         <header className="pane-head">
           <h2>Chunks</h2>
+        {onCollapse && (
+          <button
+            type="button"
+            className="pane-collapse-btn"
+            onClick={onCollapse}
+            title="Hide chunks sidebar"
+            aria-label="Hide chunks sidebar"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M10 3.5 5.5 8l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
         </header>
         <p className="pane-empty">Add a track to start splitting.</p>
       </aside>
@@ -94,6 +116,26 @@ export function ChunkList({
       <header className="pane-head">
         <h2>Chunks</h2>
         <span className="count">{track.chunks.length}</span>
+        {onCollapse && (
+          <button
+            type="button"
+            className="pane-collapse-btn"
+            onClick={onCollapse}
+            title="Hide chunks sidebar"
+            aria-label="Hide chunks sidebar"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M10 3.5 5.5 8l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
       </header>
 
       <div className="track-tabs" role="tablist" aria-label="Track">

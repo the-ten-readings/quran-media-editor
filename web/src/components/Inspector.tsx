@@ -26,6 +26,7 @@ interface Props {
   onPatchTrack: (trackId: string, patch: Record<string, unknown>) => void
   onDeleteTrack: (trackId: string) => void
   onOpenAddTrack: (role: TrackRole) => void
+  onCollapse?: () => void
 }
 
 function TimeInput({
@@ -611,9 +612,35 @@ export function Inspector(props: Props) {
     (role) => !tracks.some((track) => track.role === role),
   )
 
-  if (chunk && chunkTrack) {
-    return (
-      <aside className="inspector">
+  const panelTitle = chunk && chunkTrack ? 'Chunk inspector' : item ? 'Sequence item' : 'Project setup'
+
+  return (
+    <aside className="inspector">
+      <div className="inspector-topbar">
+        <span className="inspector-topbar-title">{panelTitle}</span>
+        {props.onCollapse && (
+          <button
+            type="button"
+            className="pane-collapse-btn"
+            onClick={props.onCollapse}
+            title="Hide inspector sidebar"
+            aria-label="Hide inspector sidebar"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M6 3.5 10.5 8 6 12.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {chunk && chunkTrack ? (
         <ChunkDetails
           project={project}
           chunk={chunk}
@@ -629,13 +656,7 @@ export function Inspector(props: Props) {
           onPlayChunk={props.onPlayChunk}
           onSetMapping={props.onSetMapping}
         />
-      </aside>
-    )
-  }
-
-  if (item) {
-    return (
-      <aside className="inspector">
+      ) : item ? (
         <ItemDetails
           project={project}
           item={item}
@@ -644,13 +665,8 @@ export function Inspector(props: Props) {
           onItemMove={props.onItemMove}
           onItemOpenChunk={props.onItemOpenChunk}
         />
-      </aside>
-    )
-  }
-
-  return (
-    <aside className="inspector">
-      <div className="inspector-body">
+      ) : (
+        <div className="inspector-body">
         <header className="inspector-head">
           <div>
             <span className="inspector-kicker">Nothing selected</span>
@@ -690,7 +706,8 @@ export function Inspector(props: Props) {
           />
         ))}
         {tracks.length === 0 && <p className="hint">No tracks yet.</p>}
-      </div>
+        </div>
+      )}
     </aside>
   )
 }
