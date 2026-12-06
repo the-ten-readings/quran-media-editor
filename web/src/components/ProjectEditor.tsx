@@ -1446,6 +1446,14 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           onBoundary={(side, value) => {
             if (selectedChunk) changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, value)
           }}
+          onSnapToPlayhead={(side) => {
+            if (!selectedChunk) return
+            const targetTime =
+              playheads.current[selectedChunk.trackId] ?? waveApis.current.get(selectedChunk.trackId)?.getTime()
+            if (typeof targetTime === 'number' && Number.isFinite(targetTime)) {
+              changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, targetTime)
+            }
+          }}
           onText={setChunkText}
           onDelete={deleteSelectedChunk}
           onMergeNext={mergeWithNext}

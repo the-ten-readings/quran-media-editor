@@ -10,6 +10,7 @@ interface Props {
   item: OutputItem | null
   onType: (type: ChunkType) => void
   onBoundary: (side: 'start' | 'end', value: number) => void
+  onSnapToPlayhead: (side: 'start' | 'end') => void
   onText: (text: string) => void
   onDelete: () => void
   onMergeNext: () => void
@@ -113,6 +114,7 @@ function ChunkDetails({
   track,
   onType,
   onBoundary,
+  onSnapToPlayhead,
   onText,
   onDelete,
   onMergeNext,
@@ -125,6 +127,7 @@ function ChunkDetails({
   | 'project'
   | 'onType'
   | 'onBoundary'
+  | 'onSnapToPlayhead'
   | 'onText'
   | 'onDelete'
   | 'onMergeNext'
@@ -155,7 +158,7 @@ function ChunkDetails({
       <header className="inspector-head">
         <div>
           <span className="inspector-kicker">
-            {track.role === 'source' ? 'Source' : 'Replacement'} · chunk {index + 1}
+            {track.role === 'source' ? 'Source' : 'Replacement'} · #{index + 1} · {chunkLength.toFixed(2)}s
           </span>
           <span className="inspector-title">
             <i className="dot" style={{ background: meta.color }} />
@@ -163,8 +166,8 @@ function ChunkDetails({
             {!chunk.enabled && <span className="flag">excluded</span>}
           </span>
         </div>
-        <button type="button" className="btn sm" onClick={onPlayChunk}>
-          Play chunk
+        <button type="button" className="btn sm primary" onClick={onPlayChunk}>
+          Play
         </button>
       </header>
 
@@ -185,8 +188,33 @@ function ChunkDetails({
 
       <section className="control-block">
         <div className="control-head">
+          <span>Transcript text</span>
+          <span className="control-value">{chunk.text.length} chars</span>
+        </div>
+        <textarea
+          value={chunk.text}
+          rows={3}
+          dir="auto"
+          className={/[\u0600-\u06ff]/.test(chunk.text) ? 'arabic' : ''}
+          onChange={(event) => onText(event.target.value)}
+          placeholder="Optional text for this chunk"
+        />
+      </section>
+
+      <section className="control-block">
+        <div className="control-head">
           <span>Start</span>
-          <span className="control-value">{formatTime(chunk.start)}</span>
+          <div className="inline-row">
+            <span className="control-value">{formatTime(chunk.start)}</span>
+            <button
+              type="button"
+              className="btn xs"
+              onClick={() => onSnapToPlayhead('start')}
+              title="Snap start boundary to current playhead"
+            >
+              Snap to playhead
+            </button>
+          </div>
         </div>
         <input
           type="range"
@@ -225,7 +253,17 @@ function ChunkDetails({
       <section className="control-block">
         <div className="control-head">
           <span>End</span>
-          <span className="control-value">{formatTime(chunk.end)}</span>
+          <div className="inline-row">
+            <span className="control-value">{formatTime(chunk.end)}</span>
+            <button
+              type="button"
+              className="btn xs"
+              onClick={() => onSnapToPlayhead('end')}
+              title="Snap end boundary to current playhead"
+            >
+              Snap to playhead
+            </button>
+          </div>
         </div>
         <input
           type="range"
@@ -305,21 +343,6 @@ function ChunkDetails({
           This type stays from the source. Add it to “Replace types” in project settings to swap it.
         </p>
       )}
-
-      <section className="control-block">
-        <div className="control-head">
-          <span>Transcript text</span>
-          <span className="control-value">{chunk.text.length} chars</span>
-        </div>
-        <textarea
-          value={chunk.text}
-          rows={3}
-          dir="auto"
-          className={/[\u0600-\u06ff]/.test(chunk.text) ? 'arabic' : ''}
-          onChange={(event) => onText(event.target.value)}
-          placeholder="Optional text for this chunk"
-        />
-      </section>
 
       <div className="action-grid">
         <button type="button" className="btn sm" onClick={onSplit}>
@@ -597,6 +620,7 @@ export function Inspector(props: Props) {
           track={chunkTrack}
           onType={props.onType}
           onBoundary={props.onBoundary}
+          onSnapToPlayhead={props.onSnapToPlayhead}
           onText={props.onText}
           onDelete={props.onDelete}
           onMergeNext={props.onMergeNext}

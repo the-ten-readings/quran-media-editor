@@ -1,6 +1,6 @@
 export type ChunkType = 'verse' | 'tafsir' | 'intro' | 'outro' | 'other'
 export type TrackRole = 'source' | 'replacement'
-export type PlayEndMode = 'area' | 'fixed' | 'chunk' | 'track'
+export type PlayEndMode = 'area' | 'fixed' | 'chunk' | 'track' | 'splitter'
 
 export interface Chunk {
   id: string

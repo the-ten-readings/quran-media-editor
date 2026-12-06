@@ -57,6 +57,20 @@ const WAVE_COLORS = {
   light: { wave: '#c9c1b2', progress: '#9c5c2b', cursor: '#1d1b17' },
 }
 
+function parseTimeInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (!trimmed.includes(':')) {
+    const num = Number(trimmed)
+    return Number.isFinite(num) && num >= 0 ? num : null
+  }
+  const parts = trimmed.split(':').map((part) => Number(part.trim()))
+  if (parts.some((part) => !Number.isFinite(part) || part < 0)) return null
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  return null
+}
+
 function rgba(hex: string, alpha: number) {
   const value = Number.parseInt(hex.slice(1), 16)
   const r = (value >> 16) & 255
@@ -217,14 +231,36 @@ export function WaveformTrack({
   const playbackGuardRef = useRef<{ start: number; end: number } | null>(null)
   const playButtonRef = useRef<HTMLButtonElement | null>(null)
   const activeSplitterRef = useRef<number | null>(null)
+  const activePlayTrackRef = useRef(activePlayTrack)
+  activePlayTrackRef.current = activePlayTrack
   const cutCheckRef = useRef(false)
   const previewSplitterRef = useRef<(boundary: number) => void>(() => {})
+  const stepSplitterRef = useRef<(direction: -1 | 0 | 1) => void>(() => {})
+  const saktRef = useRef<{ boundary: number; end: number; resumed: boolean } | null>(null)
+  const saktTimerRef = useRef<number | null>(null)
   const mode = useThemeMode()
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
+  const [timeDraft, setTimeDraft] = useState<string | null>(null)
+  const [areaStartDraft, setAreaStartDraft] = useState<string | null>(null)
+  const [areaEndDraft, setAreaEndDraft] = useState<string | null>(null)
+  const [showHelp, setShowHelp] = useState(false)
   const [ready, setReady] = useState(false)
   const [zoomDraft, setZoomDraft] = useState<string | null>(null)
   const [cutCheck, setCutCheck] = useState(false)
+  const [saktEnabled, setSaktEnabled] = useState(false)
+  const saktEnabledRef = useRef(false)
+  saktEnabledRef.current = saktEnabled
+  const [saktSeconds, setSaktSeconds] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('riwaya:saktSeconds'))
+      return Number.isFinite(saved) && saved >= 0.2 && saved <= 10 ? saved : 1
+    } catch {
+      return 1
+    }
+  })
+  const saktSecondsRef = useRef(saktSeconds)
+  saktSecondsRef.current = saktSeconds
   const [cutSeconds, setCutSeconds] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem('riwaya:cutSeconds'))
@@ -314,8 +350,10 @@ export function WaveformTrack({
       end = start + playFixedSecondsRef.current
     } else if (endMode === 'chunk') {
       const reference = area && hasArea ? area.end : start
-      const chunk = chunksRef.current.find(
-        (item) => reference >= item.start - 0.001 && reference <= item.end + 0.001,
+      const chunk = chunksRef.current.find((item) =>
+        area && hasArea
+          ? reference >= item.start - 0.001 && reference <= item.end + 0.001
+          : reference >= item.start - 0.001 && reference < item.end - 0.02,
       )
       end = chunk?.end ?? (area && hasArea ? area.end : duration)
     } else if (endMode === 'area' && area && hasArea) {
@@ -338,12 +376,25 @@ export function WaveformTrack({
     void ws.play(range.start, range.end)
   }
 
+  const clearSakt = () => {
+    saktRef.current = null
+    if (saktTimerRef.current !== null) {
+      window.clearTimeout(saktTimerRef.current)
+      saktTimerRef.current = null
+    }
+  }
+
   const togglePlay = () => {
     const ws = wsRef.current
     if (!ws) return
+    clearSakt()
     if (ws.isPlaying()) {
       playbackGuardRef.current = null
       ws.pause()
+      return
+    }
+    if (playEndModeRef.current === 'splitter') {
+      stepSplitterRef.current(0)
       return
     }
     if (playEndModeRef.current !== 'area' || playingAreaRef.current) {
@@ -420,6 +471,7 @@ export function WaveformTrack({
         togglePlay()
       },
       pause: () => {
+        clearSakt()
         playbackGuardRef.current = null
         ws.pause()
       },
@@ -519,6 +571,25 @@ export function WaveformTrack({
     })
     ws.on('timeupdate', (value) => {
       setTime(value)
+      const sakt = saktRef.current
+      if (sakt && !sakt.resumed && value >= sakt.boundary - 0.015) {
+        sakt.resumed = true
+        playbackGuardRef.current = null
+        ws.pause()
+        ws.setTime(sakt.boundary)
+        setTime(sakt.boundary)
+        const delayMs = Math.round(saktSecondsRef.current * 1000)
+        saktTimerRef.current = window.setTimeout(() => {
+          saktTimerRef.current = null
+          if (wsRef.current !== ws || !saktRef.current) return
+          const resumeAt = sakt.boundary
+          const endAt = sakt.end
+          saktRef.current = null
+          playbackGuardRef.current = { start: resumeAt, end: endAt }
+          void ws.play(resumeAt, endAt)
+        }, delayMs)
+        return
+      }
       const guard = playbackGuardRef.current
       if (guard) {
         if (value >= guard.end - 0.01) {
@@ -616,6 +687,7 @@ export function WaveformTrack({
     })
 
     return () => {
+      clearSakt()
       media.removeEventListener('loadedmetadata', syncDuration)
       media.removeEventListener('durationchange', syncDuration)
       callbacks.current.onApi(track.id, null)
@@ -916,17 +988,14 @@ export function WaveformTrack({
       }
     }
     clearSnapMarkers()
-    if (!playingArea || playingArea.end - playingArea.start < 0.02) return clearSnapMarkers
+    if (playing || chunks.length === 0) return clearSnapMarkers
 
     const ws = wsRef.current
     const duration = ws?.getDuration() || track.duration
     const width = ws?.getWidth() || 800
     const pxPerSec = zoom && zoom > 0 ? zoom : width / Math.max(duration, 0.001)
     const threshold = Math.max(0.08, 34 / Math.max(pxPerSec, 0.001))
-    const targets = [
-      { time: playingArea.start, label: 'start' },
-      { time: playingArea.end, label: 'end' },
-    ]
+    const targets = [{ time, label: 'playhead' }]
     const boundaries: Array<{ chunk: Chunk; side: 'start' | 'end'; time: number }> = []
     const seen = new Set<string>()
 
@@ -977,7 +1046,7 @@ export function WaveformTrack({
       button.type = 'button'
       button.className = 'snap-btn'
       button.textContent = candidate.target.time < candidate.time ? '← snap' : 'snap →'
-      button.title = `Move this split to the playing ${candidate.target.label} line`
+      button.title = 'Move this split to the playhead'
       button.addEventListener('pointerdown', (event) => event.stopPropagation())
       button.addEventListener('click', (event) => {
         event.preventDefault()
@@ -988,7 +1057,7 @@ export function WaveformTrack({
       element.appendChild(wrapper)
     }
     return clearSnapMarkers
-  }, [playingArea, chunks, zoom, ready, track.duration])
+  }, [time, playing, chunks, zoom, ready, track.duration])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1010,6 +1079,43 @@ export function WaveformTrack({
 
   const hasChunks = chunks.length > 0
   const hasPlayingArea = Boolean(playingArea && playingArea.end - playingArea.start >= 0.01)
+
+  useEffect(() => {
+    if (!hasPlayingArea && playEndMode === 'area') {
+      onPlayEndModeChange('track')
+    }
+  }, [hasPlayingArea, playEndMode, onPlayEndModeChange])
+
+  useEffect(() => {
+    if (playEndMode !== 'splitter' && cutCheckRef.current) {
+      cutCheckRef.current = false
+      setCutCheck(false)
+      clearSakt()
+    }
+  }, [playEndMode])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && showHelp) {
+        setShowHelp(false)
+        return
+      }
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const isFocusedTrack =
+        selectedIdRef.current !== null ||
+        activePlayTrackRef.current === track.id ||
+        (!activePlayTrackRef.current && track.role === 'source')
+      if (!isFocusedTrack || !hasChunks || !ready) return
+      event.preventDefault()
+      stepSplitterRef.current(event.key === 'ArrowRight' ? 1 : -1)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [hasChunks, ready, showHelp, track.id, track.role])
 
   const zoomBy = (direction: -1 | 1) => {
     const ws = wsRef.current
@@ -1061,22 +1167,31 @@ export function WaveformTrack({
   const previewSplitterAt = (boundary: number) => {
     const ws = wsRef.current
     if (!ws) return
+    clearSakt()
     const duration = ws.getDuration() || track.duration
     const halfWindow = cutSecondsRef.current
     const start = Math.max(0, boundary - halfWindow)
     const end = Math.min(duration, boundary + halfWindow)
     if (end - start < 0.05) return
     activeSplitterRef.current = boundary
+    if (playEndModeRef.current !== 'splitter') {
+      onPlayEndModeChange('splitter')
+    }
     const width = ws.getWidth()
     const pxPerSec = measurePxPerSec(ws, duration)
     if (width > 0 && pxPerSec > 0) {
       ws.setScroll(Math.max(0, boundary * pxPerSec - width * 0.5))
     }
-    playbackGuardRef.current = { start, end }
+    if (saktEnabledRef.current && saktSecondsRef.current > 0 && boundary > start + 0.05 && end > boundary + 0.05) {
+      saktRef.current = { boundary, end, resumed: false }
+      playbackGuardRef.current = { start, end: boundary }
+    } else {
+      playbackGuardRef.current = { start, end }
+    }
     ws.setTime(start)
     setTime(start)
     callbacks.current.onTime(track.id, start)
-    void ws.play(start, end)
+    void ws.play(start, saktRef.current ? boundary : end)
   }
   previewSplitterRef.current = previewSplitterAt
 
@@ -1111,19 +1226,62 @@ export function WaveformTrack({
     }
     previewSplitterAt(target)
   }
+  stepSplitterRef.current = stepSplitterPreview
 
   const toggleCutCheck = () => {
     const next = !cutCheckRef.current
     cutCheckRef.current = next
     setCutCheck(next)
     if (next) {
+      onPlayEndModeChange('splitter')
       stepSplitterPreview(0)
     } else {
+      clearSakt()
       const ws = wsRef.current
       if (ws?.isPlaying()) {
         playbackGuardRef.current = null
         ws.pause()
       }
+    }
+  }
+
+  const seekToInput = (raw: string) => {
+    setTimeDraft(null)
+    const parsed = parseTimeInput(raw)
+    const ws = wsRef.current
+    if (parsed === null || !ws) return
+    const duration = ws.getDuration() || track.duration
+    const clamped = duration > 0 ? Math.min(parsed, duration) : parsed
+    clearSakt()
+    externalSeekRef.current = performance.now() + 180
+    ws.setTime(clamped)
+    setTime(clamped)
+    callbacks.current.onTime(track.id, clamped)
+    const width = ws.getWidth()
+    const pxPerSec = measurePxPerSec(ws, duration)
+    if (width > 0 && pxPerSec > 0) {
+      const x = clamped * pxPerSec - ws.getScroll()
+      if (x < 0 || x > width) {
+        ws.setScroll(Math.max(0, clamped * pxPerSec - width * 0.3))
+      }
+    }
+  }
+
+  const commitPlayingAreaEdge = (side: 'start' | 'end', raw: string) => {
+    if (side === 'start') setAreaStartDraft(null)
+    else setAreaEndDraft(null)
+    if (!playingArea) return
+    const parsed = parseTimeInput(raw)
+    if (parsed === null) return
+    const ws = wsRef.current
+    const duration = ws?.getDuration() || track.duration
+    const clamped = duration > 0 ? Math.min(parsed, duration) : parsed
+    if (side === 'start') {
+      const nextStart = Math.min(clamped, Math.max(0, playingArea.end - 0.05))
+      onPlayingAreaChange({ start: nextStart, end: playingArea.end })
+    } else {
+      const nextEnd = Math.max(clamped, playingArea.start + 0.05)
+      onPlayingAreaChange({ start: playingArea.start, end: nextEnd })
     }
   }
 
@@ -1162,11 +1320,59 @@ export function WaveformTrack({
       <header className="track-head">
         <div className="track-identity">
           <span className={`role-chip ${track.role}`}>{track.role === 'source' ? 'Source' : 'Replacement'}</span>
-          <span className="track-variant">{track.variant || 'No variant set'}</span>
-          <span className="track-label">{track.label}</span>
+          <span className="track-variant">{track.variant || 'No variant'}</span>
+          {track.label && <span className="track-label" title={track.label}>{track.label}</span>}
+          <div className="track-help-wrap">
+            <button
+              type="button"
+              className={`track-help-btn ${showHelp ? 'active' : ''}`}
+              onClick={() => setShowHelp((prev) => !prev)}
+              aria-expanded={showHelp}
+              aria-label="Timeline shortcuts and help"
+              title="Timeline shortcuts and help"
+            >
+              ?
+            </button>
+            {showHelp && (
+              <div className="track-help-popover" role="dialog" aria-label="Timeline shortcuts">
+                <div className="track-help-head">
+                  <strong>Timeline shortcuts</strong>
+                  <button type="button" className="icon-btn" onClick={() => setShowHelp(false)} aria-label="Close help">
+                    ×
+                  </button>
+                </div>
+                <ul>
+                  <li><code>Ctrl + Scroll</code> Zoom in/out at cursor</li>
+                  <li><code>Ctrl + Drag</code> Select playing interval (<code>Esc</code> to clear)</li>
+                  <li><code>Ctrl + Dbl-click</code> Split chunk at cursor</li>
+                  <li><code>Ctrl + ← / →</code> Jump to previous / next splitter</li>
+                  <li><code>Double-click</code> Play / pause timeline</li>
+                  <li><code>Sakt</code> Pause briefly on splitter during ±Ns check</li>
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
         <div className="track-controls">
-          <span className="track-time">{formatTime(time)}</span>
+          <input
+            className="track-time-input"
+            value={timeDraft ?? formatTime(time)}
+            onFocus={() => setTimeDraft(formatTime(time))}
+            onChange={(event) => setTimeDraft(event.target.value)}
+            onBlur={(event) => seekToInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                seekToInput(event.currentTarget.value)
+                event.currentTarget.blur()
+              } else if (event.key === 'Escape') {
+                setTimeDraft(null)
+                event.currentTarget.blur()
+              }
+            }}
+            aria-label="Timeline playhead position"
+            title="Jump to time (MM:SS.mmm or seconds)"
+          />
           <button
             ref={playButtonRef}
             type="button"
@@ -1192,22 +1398,73 @@ export function WaveformTrack({
               </svg>
             )}
           </button>
-          <div className={`track-playing ${hasPlayingArea ? 'active' : ''}`} title="Where timeline playback stops">
-            {hasPlayingArea && playingArea && (
-              <span className="playing-range">
-                {formatTime(playingArea.start, { ms: false })}–{formatTime(playingArea.end, { ms: false })}
-              </span>
-            )}
+          {hasPlayingArea && playingArea && (
+            <div className="track-playing active" title="Selected playing interval">
+              <div className="playing-range-inputs">
+                <input
+                  className="playing-range-input"
+                  value={areaStartDraft ?? formatTime(playingArea.start)}
+                  onFocus={() => setAreaStartDraft(formatTime(playingArea.start))}
+                  onChange={(event) => setAreaStartDraft(event.target.value)}
+                  onBlur={(event) => commitPlayingAreaEdge('start', event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      commitPlayingAreaEdge('start', event.currentTarget.value)
+                      event.currentTarget.blur()
+                    }
+                  }}
+                  aria-label="Playing interval start"
+                  title="Interval start (MM:SS.mmm or seconds)"
+                />
+                <span className="playing-range-sep">–</span>
+                <input
+                  className="playing-range-input"
+                  value={areaEndDraft ?? formatTime(playingArea.end)}
+                  onFocus={() => setAreaEndDraft(formatTime(playingArea.end))}
+                  onChange={(event) => setAreaEndDraft(event.target.value)}
+                  onBlur={(event) => commitPlayingAreaEdge('end', event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      commitPlayingAreaEdge('end', event.currentTarget.value)
+                      event.currentTarget.blur()
+                    }
+                  }}
+                  aria-label="Playing interval end"
+                  title="Interval end (MM:SS.mmm or seconds)"
+                />
+              </div>
+              <button
+                type="button"
+                className="clear-playing"
+                onClick={onClearPlayingArea}
+                title="Cancel interval selection (Esc)"
+                aria-label="Cancel interval selection"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          <div className="track-playing" title="Where timeline playback stops">
             <select
-              value={playEndMode}
-              onChange={(event) => onPlayEndModeChange(event.target.value as PlayEndMode)}
+              value={!hasPlayingArea && playEndMode === 'area' ? 'track' : playEndMode}
+              onChange={(event) => {
+                const next = event.target.value as PlayEndMode
+                if (next === 'splitter') {
+                  cutCheckRef.current = true
+                  setCutCheck(true)
+                }
+                onPlayEndModeChange(next)
+              }}
               aria-label={`${track.role} playback end`}
               title="Where playback stops"
             >
-              <option value="area">Area end</option>
+              {hasPlayingArea && <option value="area">Area end</option>}
               <option value="fixed">+ time</option>
               <option value="chunk">Chunk end</option>
               <option value="track">Track end</option>
+              <option value="splitter">Splitter</option>
             </select>
             {playEndMode === 'fixed' && (
               <label className="playing-fixed" title="Seconds to play from the playhead">
@@ -1225,17 +1482,6 @@ export function WaveformTrack({
                 <span>s</span>
               </label>
             )}
-            {hasPlayingArea && (
-              <button
-                type="button"
-                className="clear-playing"
-                onClick={onClearPlayingArea}
-                title="Cancel interval selection (Esc)"
-                aria-label="Cancel interval selection"
-              >
-                Cancel
-              </button>
-            )}
           </div>
           <div className="track-zoom" role="group" aria-label="Timeline zoom">
             <button type="button" onClick={() => zoomBy(-1)} title="Zoom out" aria-label="Zoom out">
@@ -1243,7 +1489,7 @@ export function WaveformTrack({
             </button>
             <input
               className="zoom-input"
-              style={{ width: '4.8ch', minWidth: 0 }}
+              style={{ width: '5.8ch', minWidth: 0 }}
               type="number"
               min={0}
               step={1}
@@ -1322,6 +1568,7 @@ export function WaveformTrack({
                 onChange={(event) => {
                   const next = Math.min(60, Math.max(0.5, Number(event.target.value) || 0.5))
                   setCutSeconds(next)
+                  onPlayEndModeChange('splitter')
                   try {
                     window.localStorage.setItem('riwaya:cutSeconds', String(next))
                   } catch {
@@ -1364,6 +1611,52 @@ export function WaveformTrack({
             >
               ›
             </button>
+            <button
+              type="button"
+              className="zoom-fit"
+              disabled={!hasChunks || !ready}
+              onClick={() => {
+                setSaktEnabled((prev) => !prev)
+                onPlayEndModeChange('splitter')
+              }}
+              aria-pressed={saktEnabled}
+              style={
+                saktEnabled
+                  ? {
+                      background: mode === 'dark' ? 'rgba(200, 145, 47, 0.24)' : 'rgba(156, 92, 43, 0.18)',
+                      color: mode === 'dark' ? '#f2f0ea' : '#1d1b17',
+                    }
+                  : undefined
+              }
+              title={`Toggle Sakt (pause ${saktSeconds}s on splitter then resume)`}
+              aria-label="Toggle Sakt pause on splitter"
+            >
+              Sakt
+            </button>
+            {saktEnabled && (
+              <label className="playing-fixed" title="Sakt pause duration in seconds">
+                <input
+                  type="number"
+                  min={0.2}
+                  max={10}
+                  step={0.1}
+                  value={saktSeconds}
+                  style={{ width: '3.6ch', minWidth: 0 }}
+                  onChange={(event) => {
+                    const next = Math.min(10, Math.max(0.2, Number(event.target.value) || 0.2))
+                    setSaktSeconds(next)
+                    onPlayEndModeChange('splitter')
+                    try {
+                      window.localStorage.setItem('riwaya:saktSeconds', String(next))
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  aria-label="Sakt pause duration in seconds"
+                />
+                <span>s</span>
+              </label>
+            )}
           </div>
           <div className="track-zoom track-pager" role="group" aria-label="Visible frame">
             <button type="button" onClick={() => pageBy(-1)} title="Previous visible frame" aria-label="Previous visible frame">
@@ -1421,7 +1714,7 @@ export function WaveformTrack({
         <span>{track.channels} ch</span>
         <span>{track.codec}</span>
         <span>{chunks.length} chunks</span>
-        <span className="wheel-hint">Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Esc to cancel · Ctrl+dbl-click to split</span>
+
         <span className="track-filename" title={track.filename}>
           {track.filename}
         </span>
