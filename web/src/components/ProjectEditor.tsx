@@ -13,8 +13,7 @@ import type {
   Track,
   TrackRole,
 } from '../types'
-import { clamp, formatTime, round } from '../lib/format'
-import { TYPE_META, TYPE_ORDER } from '../lib/theme'
+import { clamp, round } from '../lib/format'
 import { Brand } from './Brand'
 import { ThemeToggle } from './ThemeToggle'
 import { WaveformTrack, type WaveformApi } from './WaveformTrack'
@@ -32,6 +31,57 @@ type DialogState =
   | null
 
 type SaveState = 'saved' | 'saving' | 'error'
+
+type Panes = { left: boolean; right: boolean }
+
+const PANES_KEY = 'riwaya:panes'
+
+function readPanes(): Panes {
+  try {
+    const raw = window.localStorage.getItem(PANES_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Panes>
+      if (typeof parsed.left === 'boolean' && typeof parsed.right === 'boolean') {
+        return { left: parsed.left, right: parsed.right }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { left: true, right: true }
+}
+
+function PanelLeftIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M6 3v10" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  )
+}
+
+function PanelRightIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M10 3v10" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  )
+}
+
+function FocusIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M6 2.5H4a1.5 1.5 0 0 0-1.5 1.5v2M10 2.5h2A1.5 1.5 0 0 1 13.5 4v2M6 13.5H4A1.5 1.5 0 0 1 2.5 12v-2M10 13.5h2a1.5 1.5 0 0 0 1.5-1.5v-2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
 
 interface HistoryEntry {
   trackId: string
@@ -78,6 +128,8 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
   const [dialog, setDialog] = useState<DialogState>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [nameDraft, setNameDraft] = useState('')
+  const [panes, setPanes] = useState<Panes>(readPanes)
+  const [restorePanes, setRestorePanes] = useState<Panes>({ left: true, right: true })
 
   const [buildJob, setBuildJob] = useState<Job | null>(null)
   const [buildResult, setBuildResult] = useState<Build[] | null>(null)
@@ -1125,13 +1177,19 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     playheads.current[trackId] = time
   }
 
-  function openProjectSetup() {
-    setSelectedChunk(null)
-    setSelectedIds(new Set())
-    setSelectedItemId(null)
-    window.setTimeout(() => {
-      document.querySelector('.inspector')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 0)
+  function togglePane(which: keyof Panes) {
+    setPanes((current) => ({ ...current, [which]: !current[which] }))
+  }
+
+  const focusMode = !panes.left && !panes.right
+
+  function toggleFocusMode() {
+    if (focusMode) {
+      setPanes(restorePanes)
+    } else {
+      setRestorePanes(panes)
+      setPanes({ left: false, right: false })
+    }
   }
 
   function splitTrackAtPlayhead(trackId: string) {
@@ -1151,9 +1209,13 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
     )
   }
 
-  function scrollToResult() {
-    document.querySelector('.output-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PANES_KEY, JSON.stringify(panes))
+    } catch {
+      // ignore storage errors
+    }
+  }, [panes])
 
   if (loading) {
     return (
@@ -1205,29 +1267,43 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
           </span>
         </div>
         <div className="editor-actions">
-          <button type="button" className="btn sm" onClick={onBack}>
-            Projects
-          </button>
-          <button type="button" className="btn sm" onClick={undo} title="Undo last cut change (Ctrl+Z)">
+          <button type="button" className="btn sm ghost" onClick={undo} title="Undo last cut change (Ctrl+Z)">
             Undo
           </button>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={openProjectSetup}
-            title="Open project setup"
-          >
-            Setup
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={scrollToResult}
-            disabled={!project.output.items.length}
-            title="Jump to the result timeline"
-          >
-            Result
-          </button>
+          <span className="bar-sep" />
+          <div className="view-toggles" role="group" aria-label="Panels">
+            <button
+              type="button"
+              className={`icon-btn view-toggle ${panes.left ? 'active' : ''}`}
+              onClick={() => togglePane('left')}
+              aria-pressed={panes.left}
+              title={panes.left ? 'Hide chunk list' : 'Show chunk list'}
+              aria-label={panes.left ? 'Hide chunk list' : 'Show chunk list'}
+            >
+              <PanelLeftIcon />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn view-toggle ${panes.right ? 'active' : ''}`}
+              onClick={() => togglePane('right')}
+              aria-pressed={panes.right}
+              title={panes.right ? 'Hide inspector' : 'Show inspector'}
+              aria-label={panes.right ? 'Hide inspector' : 'Show inspector'}
+            >
+              <PanelRightIcon />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn view-toggle ${focusMode ? 'active' : ''}`}
+              onClick={toggleFocusMode}
+              aria-pressed={focusMode}
+              title={focusMode ? 'Leave focus mode' : 'Focus mode: hide both sidebars'}
+              aria-label={focusMode ? 'Leave focus mode' : 'Enter focus mode'}
+            >
+              <FocusIcon />
+            </button>
+          </div>
+          <span className="bar-sep" />
           <button
             type="button"
             className="btn sm primary"
@@ -1237,6 +1313,7 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
               setDialog({ kind: 'build' })
             }}
             disabled={!project.output.items.length}
+            title="Render the result sequence to audio files"
           >
             Build
           </button>
@@ -1244,52 +1321,38 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
         </div>
       </header>
 
-      <div className="editor-grid">
-        <ChunkList
-          tracks={project.tracks}
-          activeTrackId={activeTrackId}
-          onTrackChange={setActiveTrackId}
-          selectedIds={selectedIds}
-          activeChunkId={selectedChunk?.chunkId ?? null}
-          onActivate={(chunkId, shift) => {
-            if (activeTrackId) activateChunk(activeTrackId, chunkId, shift)
-          }}
-          onToggleSelected={toggleSelected}
-          onSelectAll={(ids) => setSelectedIds(new Set(ids))}
-          onClearSelection={() => {
-            setSelectedIds(new Set())
-            setSelectedChunk(null)
-          }}
-          onBulkType={bulkType}
-          onBulkShift={bulkShift}
-          onBulkDelete={bulkDelete}
-          onBulkToggle={bulkToggle}
-          onBulkMerge={bulkMerge}
-          onAddToOutput={addSelectedToOutput}
-          selectionStep={selectionStep}
-          onSelectionStepChange={setSelectionStep}
-          onStepSelect={selectStep}
-          onOpenSplit={() => {
-            if (activeTrackId) setDialog({ kind: 'split', trackId: activeTrackId })
-          }}
-        />
+      <div className={`editor-grid ${panes.left ? '' : 'no-left'} ${panes.right ? '' : 'no-right'}`}>
+        {panes.left && (
+          <ChunkList
+            tracks={project.tracks}
+            activeTrackId={activeTrackId}
+            onTrackChange={setActiveTrackId}
+            selectedIds={selectedIds}
+            activeChunkId={selectedChunk?.chunkId ?? null}
+            onActivate={(chunkId, shift) => {
+              if (activeTrackId) activateChunk(activeTrackId, chunkId, shift)
+            }}
+            onToggleSelected={toggleSelected}
+            onSelectAll={(ids) => setSelectedIds(new Set(ids))}
+            onClearSelection={() => {
+              setSelectedIds(new Set())
+              setSelectedChunk(null)
+            }}
+            onBulkType={bulkType}
+            onBulkShift={bulkShift}
+            onBulkDelete={bulkDelete}
+            onBulkToggle={bulkToggle}
+            onBulkMerge={bulkMerge}
+            onAddToOutput={addSelectedToOutput}
+            selectionStep={selectionStep}
+            onSelectionStepChange={setSelectionStep}
+            onStepSelect={selectStep}
+          />
+        )}
 
         <main className="editor-main">
           <div className="editor-toolbar">
-            <div className="toolbar-left">
-              <span className="hint toolbar-hint">
-                Ctrl+scroll to zoom · Ctrl+drag to select a playing area · Ctrl+double-click to split · drag a chunk
-                edge to cut.
-              </span>
-            </div>
-            <div className="type-legend" aria-label="Chunk type colors">
-              {TYPE_ORDER.map((type) => (
-                <span key={type}>
-                  <i className="dot" style={{ background: TYPE_META[type].color }} />
-                  {TYPE_META[type].label}
-                </span>
-              ))}
-            </div>
+            <h2 className="section-heading">Timeline</h2>
           </div>
 
           <div className="tracks">
@@ -1348,60 +1411,6 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
                     onPlayFixedSecondsChange={setPlayFixedSeconds}
                     onClearPlayingArea={() => setPlayingArea(null)}
                   />
-                  {selectedChunk?.trackId === track.id && selectedChunkValue && (
-                    <div className="track-actionbar">
-                      <div className="tab-id">
-                        <span className="tab-index">
-                          {track.chunks.findIndex((chunk) => chunk.id === selectedChunkValue.id) + 1}
-                        </span>
-                        <span className="tab-meta">
-                          {TYPE_META[selectedChunkValue.type].label} ·{' '}
-                          {formatTime(selectedChunkValue.start, { ms: false })} –{' '}
-                          {formatTime(selectedChunkValue.end, { ms: false })}
-                        </span>
-                      </div>
-                      <div className="tab-types">
-                        {TYPE_ORDER.map((type) => (
-                          <button
-                            key={type}
-                            type="button"
-                            className={`type-btn sm ${selectedChunkValue.type === type ? 'active' : ''}`}
-                            style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
-                            onClick={() => setSelectedChunkType(type)}
-                          >
-                            <i className="dot" />
-                            {TYPE_META[type].label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="tab-actions">
-                        <button
-                          type="button"
-                          className="btn xs"
-                          onClick={() => waveApis.current.get(track.id)?.playChunk(selectedChunkValue.id)}
-                        >
-                          Play
-                        </button>
-                        <button type="button" className="btn xs" onClick={toggleChunkEnabled}>
-                          {selectedChunkValue.enabled ? 'Exclude' : 'Include'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn xs"
-                          onClick={mergeWithNext}
-                          disabled={track.chunks.findIndex((chunk) => chunk.id === selectedChunkValue.id) >= track.chunks.length - 1}
-                        >
-                          Merge
-                        </button>
-                        <button type="button" className="btn xs" onClick={addSelectedToOutput}>
-                          + Sequence
-                        </button>
-                        <button type="button" className="btn xs danger" onClick={deleteSelectedChunk}>
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )
             })}
@@ -1417,6 +1426,39 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             onAuto={autoOutput}
             onClear={clearOutput}
             onReorder={reorderOutput}
+            onFitAll={setOutputFit}
+            onTransport={(transport) => {
+              resultTransportRef.current = transport
+            }}
+          />
+        </main>
+
+        {panes.right && (
+          <Inspector
+            project={project}
+            chunk={selectedChunkValue}
+            chunkTrack={selectedTrack}
+            item={selectedItem}
+            onType={setSelectedChunkType}
+            onBoundary={(side, value) => {
+              if (selectedChunk) changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, value)
+            }}
+            onSnapToPlayhead={(side) => {
+              if (!selectedChunk) return
+              const targetTime =
+                playheads.current[selectedChunk.trackId] ?? waveApis.current.get(selectedChunk.trackId)?.getTime()
+              if (typeof targetTime === 'number' && Number.isFinite(targetTime)) {
+                changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, targetTime)
+              }
+            }}
+            onText={setChunkText}
+            onDelete={deleteSelectedChunk}
+            onMergeNext={mergeWithNext}
+            onSplit={splitAtPlayhead}
+            onToggleEnabled={toggleChunkEnabled}
+            onAddToSequence={addSelectedToOutput}
+            onPlayChunk={playChunk}
+            onSetMapping={setMapping}
             onItemChange={(patch) => {
               if (selectedItemId) changeOutputItem(selectedItemId, patch)
             }}
@@ -1425,55 +1467,12 @@ export function ProjectEditor({ id, onBack }: { id: string; onBack: () => void }
             }}
             onItemMove={moveOutputItem}
             onItemOpenChunk={openItemChunk}
-            onFitAll={setOutputFit}
-            onTransport={(transport) => {
-              resultTransportRef.current = transport
-            }}
-            onBuild={() => {
-              setBuildJob(null)
-              setBuildResult(null)
-              setDialog({ kind: 'build' })
-            }}
+            onPatchProject={patchProject}
+            onPatchTrack={patchTrack}
+            onDeleteTrack={deleteTrack}
+            onOpenAddTrack={(role) => setDialog({ kind: 'add', role })}
           />
-        </main>
-
-        <Inspector
-          project={project}
-          chunk={selectedChunkValue}
-          chunkTrack={selectedTrack}
-          item={selectedItem}
-          onType={setSelectedChunkType}
-          onBoundary={(side, value) => {
-            if (selectedChunk) changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, value)
-          }}
-          onSnapToPlayhead={(side) => {
-            if (!selectedChunk) return
-            const targetTime =
-              playheads.current[selectedChunk.trackId] ?? waveApis.current.get(selectedChunk.trackId)?.getTime()
-            if (typeof targetTime === 'number' && Number.isFinite(targetTime)) {
-              changeBoundary(selectedChunk.trackId, selectedChunk.chunkId, side, targetTime)
-            }
-          }}
-          onText={setChunkText}
-          onDelete={deleteSelectedChunk}
-          onMergeNext={mergeWithNext}
-          onSplit={splitAtPlayhead}
-          onToggleEnabled={toggleChunkEnabled}
-          onPlayChunk={playChunk}
-          onSetMapping={setMapping}
-          onItemChange={(patch) => {
-            if (selectedItemId) changeOutputItem(selectedItemId, patch)
-          }}
-          onItemRemove={() => {
-            if (selectedItemId) removeOutputItem(selectedItemId)
-          }}
-          onItemMove={moveOutputItem}
-          onItemOpenChunk={openItemChunk}
-          onPatchProject={patchProject}
-          onPatchTrack={patchTrack}
-          onDeleteTrack={deleteTrack}
-          onOpenAddTrack={(role) => setDialog({ kind: 'add', role })}
-        />
+        )}
       </div>
 
       {dialog?.kind === 'add' && (

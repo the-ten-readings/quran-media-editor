@@ -22,7 +22,6 @@ interface Props {
   selectionStep: number
   onSelectionStepChange: (step: number) => void
   onStepSelect: (direction: 'end' | 'start') => void
-  onOpenSplit: () => void
 }
 
 export function ChunkList({
@@ -44,7 +43,6 @@ export function ChunkList({
   selectionStep,
   onSelectionStepChange,
   onStepSelect,
-  onOpenSplit,
 }: Props) {
   const [filter, setFilter] = useState<ChunkType | 'all'>('all')
   const [query, setQuery] = useState('')
@@ -67,6 +65,7 @@ export function ChunkList({
   }, [track, filter, query])
 
   const selectedCount = selectedIds.size
+  const isFiltered = filter !== 'all' || query.trim().length > 0
 
   const typeOrdinals = useMemo(() => {
     const counters: Record<string, number> = {}
@@ -112,137 +111,95 @@ export function ChunkList({
         ))}
       </div>
 
-      <div className="pane-actions">
-        <button type="button" className="btn sm" onClick={onOpenSplit}>
-          Import transcript / pause split
-        </button>
-      </div>
-
-      <div className="filter-chips" role="group" aria-label="Filter by type">
-        <button
-          type="button"
-          className={`chip ${filter === 'all' ? 'active' : ''}`}
-          onClick={() => setFilter('all')}
+      <div className="list-filterbar">
+        <label className="search-field">
+          <span className="sr-only">Search chunks</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <path d="m10.2 10.2 3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search"
+          />
+          {query && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              title="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </label>
+        <select
+          className="list-filter"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value as ChunkType | 'all')}
+          aria-label="Filter chunks by type"
+          title="Filter the list by chunk type"
         >
-          All <span>{counts.all}</span>
-        </button>
-        {TYPE_ORDER.map((type) => (
-          <button
-            key={type}
-            type="button"
-            className={`chip ${filter === type ? 'active' : ''}`}
-            onClick={() => setFilter(type)}
-            style={filter === type ? { borderColor: TYPE_META[type].color } : undefined}
-          >
-            <i className="dot" style={{ background: TYPE_META[type].color }} />
-            {TYPE_META[type].label}
-            <span>{counts[type]}</span>
-          </button>
-        ))}
+          <option value="all">All types · {counts.all}</option>
+          {TYPE_ORDER.map((type) => (
+            <option key={type} value={type}>
+              {TYPE_META[type].label} · {counts[type]}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="list-tools">
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search text"
-          aria-label="Search chunks"
-        />
-        <button type="button" className="btn sm ghost" onClick={() => onSelectAll(visible.map((item) => item.chunk.id))}>
-          Select {filter === 'all' && !query ? 'all' : 'shown'}
-        </button>
-        {selectedCount > 0 && (
-          <button type="button" className="btn sm ghost" onClick={onClearSelection}>
-            Clear
-          </button>
-        )}
-      </div>
-
-      <div className="step-select" role="group" aria-label="Stepped selection">
-        <span className="bulk-label">Step</span>
-        <input
-          type="number"
-          min={1}
-          max={50}
-          value={selectionStep}
-          onChange={(event) =>
-            onSelectionStepChange(Math.max(1, Math.min(50, Math.floor(Number(event.target.value)) || 1)))
-          }
-          aria-label="Selection step size"
-        />
         <button
           type="button"
-          className="btn sm ghost"
+          className="btn xs ghost"
+          onClick={() => onSelectAll(visible.map((item) => item.chunk.id))}
+          disabled={visible.length === 0}
+          title={isFiltered ? 'Select the chunks currently shown' : 'Select every chunk in this track'}
+          aria-label={isFiltered ? 'Select the chunks currently shown' : 'Select every chunk in this track'}
+        >
+          {isFiltered ? 'Select shown' : 'Select all'}
+        </button>
+        <span className="auto-sep" />
+        <label className="step-inline" title="Select every Nth chunk from the active chunk">
+          <span>Every</span>
+          <input
+            type="number"
+            min={1}
+            max={50}
+            value={selectionStep}
+            onChange={(event) =>
+              onSelectionStepChange(Math.max(1, Math.min(50, Math.floor(Number(event.target.value)) || 1)))
+            }
+            aria-label="Selection step size"
+          />
+        </label>
+        <button
+          type="button"
+          className="btn xs ghost step-arrow"
           onClick={() => onStepSelect('start')}
-          title="Select every Nth chunk from the active chunk back to the start (Alt+↑)"
+          title="Select every Nth chunk back to the start (Alt+↑)"
+          aria-label="Select stepped chunks to the start"
         >
-          ↑ to start
+          ↑
         </button>
         <button
           type="button"
-          className="btn sm ghost"
+          className="btn xs ghost step-arrow"
           onClick={() => onStepSelect('end')}
-          title="Select every Nth chunk from the active chunk to the end (Alt+↓)"
+          title="Select every Nth chunk to the end (Alt+↓)"
+          aria-label="Select stepped chunks to the end"
         >
-          ↓ to end
+          ↓
         </button>
       </div>
 
-      {selectedCount > 0 && (
-        <div className="bulk-bar">
-          <div className="bulk-title">
-            {selectedCount} selected
-            <button type="button" className="link-btn" onClick={onClearSelection}>
-              Clear
-            </button>
-          </div>
-          <div className="bulk-types">
-            {TYPE_ORDER.map((type) => (
-              <button
-                key={type}
-                type="button"
-                className="type-btn sm"
-                onClick={() => onBulkType(type)}
-                style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
-              >
-                <i className="dot" />
-                {TYPE_META[type].label}
-              </button>
-            ))}
-          </div>
-          <div className="bulk-actions">
-            <span className="bulk-label">Nudge</span>
-            <button type="button" className="btn xs" onClick={() => onBulkShift(-0.1)}>
-              −100ms
-            </button>
-            <button type="button" className="btn xs" onClick={() => onBulkShift(-0.01)}>
-              −10ms
-            </button>
-            <button type="button" className="btn xs" onClick={() => onBulkShift(0.01)}>
-              +10ms
-            </button>
-            <button type="button" className="btn xs" onClick={() => onBulkShift(0.1)}>
-              +100ms
-            </button>
-          </div>
-          <div className="bulk-actions">
-            <button type="button" className="btn xs" onClick={() => onBulkToggle(false)}>
-              Exclude
-            </button>
-            <button type="button" className="btn xs" onClick={() => onBulkToggle(true)}>
-              Include
-            </button>
-            <button type="button" className="btn xs" onClick={onBulkMerge} disabled={selectedCount < 2}>
-              Merge
-            </button>
-            <button type="button" className="btn xs" onClick={onAddToOutput}>
-              Add to sequence
-            </button>
-            <button type="button" className="btn xs danger" onClick={onBulkDelete}>
-              Delete
-            </button>
-          </div>
-        </div>
+      {isFiltered && (
+        <p className="list-status">
+          Showing {visible.length} of {counts.all}
+        </p>
       )}
 
       <ul className="chunk-list">
@@ -269,8 +226,11 @@ export function ChunkList({
                     <i className="dot" style={{ background: meta.color }} />
                     {chunk.type}-{typeOrdinals.get(chunk.id) ?? 0}
                   </span>
-                  <span className="chunk-time">
-                    {formatTime(chunk.start)} – {formatTime(chunk.end)}
+                  <span
+                    className="chunk-time"
+                    title={`${formatTime(chunk.start)} – ${formatTime(chunk.end)}`}
+                  >
+                    {formatTime(chunk.start, { ms: false })} – {formatTime(chunk.end, { ms: false })}
                   </span>
                 </span>
                 <span className="chunk-line second">
@@ -285,6 +245,80 @@ export function ChunkList({
         })}
         {visible.length === 0 && <li className="chunk-empty">No chunks match this filter.</li>}
       </ul>
+
+      {selectedCount > 0 && (
+        <div className="bulk-bar">
+          <div className="bulk-head">
+            <div className="bulk-title">
+              <strong>Bulk edit</strong>
+              <span className="bulk-count">{selectedCount} selected</span>
+            </div>
+            <button
+              type="button"
+              className="bulk-close"
+              onClick={onClearSelection}
+              aria-label="Clear selection"
+              title="Clear selection"
+            >
+              ×
+            </button>
+          </div>
+          <div className="bulk-row">
+            <span className="bar-label">Type</span>
+            <select
+              className="bulk-type-select"
+              value=""
+              onChange={(event) => {
+                const value = event.target.value
+                if (value) onBulkType(value as ChunkType)
+              }}
+              aria-label="Set the type of the selected chunks"
+              title="Set the type of the selected chunks"
+            >
+              <option value="">Set type…</option>
+              {TYPE_ORDER.map((type) => (
+                <option key={type} value={type}>
+                  {TYPE_META[type].label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="bulk-row">
+            <span className="bar-label">Nudge</span>
+            <div className="bulk-nudge-grid">
+              <button type="button" className="btn xs" onClick={() => onBulkShift(-0.1)}>
+                −100ms
+              </button>
+              <button type="button" className="btn xs" onClick={() => onBulkShift(-0.01)}>
+                −10ms
+              </button>
+              <button type="button" className="btn xs" onClick={() => onBulkShift(0.01)}>
+                +10ms
+              </button>
+              <button type="button" className="btn xs" onClick={() => onBulkShift(0.1)}>
+                +100ms
+              </button>
+            </div>
+          </div>
+          <div className="bulk-actions">
+            <button type="button" className="btn xs primary bulk-primary" onClick={onAddToOutput}>
+              Add to sequence
+            </button>
+            <button type="button" className="btn xs danger bulk-delete" onClick={onBulkDelete}>
+              Delete
+            </button>
+            <button type="button" className="btn xs" onClick={() => onBulkToggle(false)}>
+              Exclude
+            </button>
+            <button type="button" className="btn xs" onClick={() => onBulkToggle(true)}>
+              Include
+            </button>
+            <button type="button" className="btn xs" onClick={onBulkMerge} disabled={selectedCount < 2}>
+              Merge
+            </button>
+          </div>
+        </div>
+      )}
     </aside>
   )
 }

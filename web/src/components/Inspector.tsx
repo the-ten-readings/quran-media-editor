@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Chunk, ChunkType, OutputItem, Project, Track, TrackRole } from '../types'
 import { TYPE_META, TYPE_ORDER } from '../lib/theme'
 import { clamp, formatDuration, formatTime } from '../lib/format'
+import { HelpTip } from './HelpTip'
 
 interface Props {
   project: Project
@@ -17,6 +18,7 @@ interface Props {
   onSplit: () => void
   onToggleEnabled: () => void
   onPlayChunk: () => void
+  onAddToSequence: () => void
   onSetMapping: (chunkId: string, replacementChunkId: string | null) => void
   onItemChange: (patch: Partial<OutputItem>) => void
   onItemRemove: () => void
@@ -121,6 +123,7 @@ function ChunkDetails({
   onSplit,
   onToggleEnabled,
   onPlayChunk,
+  onAddToSequence,
   onSetMapping,
 }: Pick<
   Props,
@@ -134,6 +137,7 @@ function ChunkDetails({
   | 'onSplit'
   | 'onToggleEnabled'
   | 'onPlayChunk'
+  | 'onAddToSequence'
   | 'onSetMapping'
 > & { chunk: Chunk; track: Track }) {
   const index = track.chunks.findIndex((item) => item.id === chunk.id)
@@ -171,6 +175,12 @@ function ChunkDetails({
         </button>
       </header>
 
+      <div className="control-head">
+        <span className="control-label">
+          Classification
+          <HelpTip text="The type drives the auto build: verse and tafsir are replaced, the rest can stay from the source." />
+        </span>
+      </div>
       <div className="type-picker" role="group" aria-label="Chunk type">
         {TYPE_ORDER.map((type) => (
           <button
@@ -193,7 +203,7 @@ function ChunkDetails({
         </div>
         <textarea
           value={chunk.text}
-          rows={3}
+          rows={2}
           dir="auto"
           className={/[\u0600-\u06ff]/.test(chunk.text) ? 'arabic' : ''}
           onChange={(event) => onText(event.target.value)}
@@ -204,17 +214,14 @@ function ChunkDetails({
       <section className="control-block">
         <div className="control-head">
           <span>Start</span>
-          <div className="inline-row">
-            <span className="control-value">{formatTime(chunk.start)}</span>
-            <button
-              type="button"
-              className="btn xs"
-              onClick={() => onSnapToPlayhead('start')}
-              title="Snap start boundary to current playhead"
-            >
-              Snap to playhead
-            </button>
-          </div>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => onSnapToPlayhead('start')}
+            title="Snap the start boundary to the current playhead"
+          >
+            Snap to playhead
+          </button>
         </div>
         <input
           type="range"
@@ -225,7 +232,7 @@ function ChunkDetails({
           onChange={(event) => onBoundary('start', Number(event.target.value))}
           aria-label="Chunk start"
         />
-        <div className="inline-row">
+        <div className="range-edit">
           <TimeInput
             value={chunk.start}
             min={startMin}
@@ -233,8 +240,8 @@ function ChunkDetails({
             onCommit={(value) => onBoundary('start', value)}
             label="Chunk start in seconds"
           />
-          <span className="muted">seconds</span>
-          <div className="nudge-group">
+          <span className="range-unit">s</span>
+          <div className="range-nudges">
             {[-0.1, -0.01, 0.01, 0.1].map((delta) => (
               <button
                 key={delta}
@@ -253,17 +260,14 @@ function ChunkDetails({
       <section className="control-block">
         <div className="control-head">
           <span>End</span>
-          <div className="inline-row">
-            <span className="control-value">{formatTime(chunk.end)}</span>
-            <button
-              type="button"
-              className="btn xs"
-              onClick={() => onSnapToPlayhead('end')}
-              title="Snap end boundary to current playhead"
-            >
-              Snap to playhead
-            </button>
-          </div>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => onSnapToPlayhead('end')}
+            title="Snap the end boundary to the current playhead"
+          >
+            Snap to playhead
+          </button>
         </div>
         <input
           type="range"
@@ -274,7 +278,7 @@ function ChunkDetails({
           onChange={(event) => onBoundary('end', Number(event.target.value))}
           aria-label="Chunk end"
         />
-        <div className="inline-row">
+        <div className="range-edit">
           <TimeInput
             value={chunk.end}
             min={chunk.start + 0.02}
@@ -282,8 +286,8 @@ function ChunkDetails({
             onCommit={(value) => onBoundary('end', value)}
             label="Chunk end in seconds"
           />
-          <span className="muted">seconds</span>
-          <div className="nudge-group">
+          <span className="range-unit">s</span>
+          <div className="range-nudges">
             {[-0.1, -0.01, 0.01, 0.1].map((delta) => (
               <button
                 key={delta}
@@ -299,16 +303,13 @@ function ChunkDetails({
         </div>
       </section>
 
-      <div className="duration-line">
-        Length <strong>{chunkLength.toFixed(3)}s</strong>
-        {previous && <span>Previous ends at {formatTime(previous.end)}</span>}
-        {next && <span>Next starts at {formatTime(next.start)}</span>}
-      </div>
-
       {isReplaceable && replacement && (
         <section className="control-block">
           <div className="control-head">
-            <span>Replacement chunk</span>
+            <span className="control-label">
+              Replacement chunk
+              <HelpTip text="Pick which replacement chunk fills this slot. Auto uses the next unused chunk of the same type." />
+            </span>
             {mappedChunk && <span className="control-value">{formatDuration(mappedChunk.end - mappedChunk.start)}</span>}
           </div>
           <select
@@ -323,13 +324,6 @@ function ChunkDetails({
               </option>
             ))}
           </select>
-          <p className="hint">
-            {mappedChunk
-              ? `Slots into ${chunkLength.toFixed(2)}s. ${
-                  project.settings.defaultFit ? 'Fit is applied on build.' : 'Fit is off, so the timeline grows.'
-                }`
-              : 'Auto-pairing uses the next unused chunk of the same type.'}
-          </p>
           {mappedChunk && Math.abs(mappedChunk.end - mappedChunk.start - chunkLength) > 0.4 && (
             <p className="hint warn">
               Length differs by {(mappedChunk.end - mappedChunk.start - chunkLength).toFixed(2)}s.
@@ -338,30 +332,38 @@ function ChunkDetails({
         </section>
       )}
 
-      {track.role === 'source' && !project.settings.replaceTypes.includes(chunk.type) && (
-        <p className="hint">
-          This type stays from the source. Add it to “Replace types” in project settings to swap it.
-        </p>
-      )}
-
       <div className="action-grid">
         <button type="button" className="btn sm" onClick={onSplit}>
           Split at playhead
         </button>
-        <button type="button" className="btn sm" onClick={onToggleEnabled}>
-          {chunk.enabled ? 'Exclude chunk' : 'Include chunk'}
-        </button>
         <button type="button" className="btn sm" onClick={onMergeNext} disabled={!next}>
           Merge with next
         </button>
-        <button type="button" className="btn sm danger" onClick={onDelete}>
+        <button
+          type="button"
+          className="btn sm"
+          onClick={onAddToSequence}
+          title="Append the selected chunks to the result sequence"
+        >
+          Add to sequence
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          onClick={onToggleEnabled}
+          title={chunk.enabled ? 'Keep the audio but skip it in the sequence' : 'Use this chunk in the sequence again'}
+        >
+          {chunk.enabled ? 'Exclude chunk' : 'Include chunk'}
+        </button>
+        <button
+          type="button"
+          className="btn sm danger span-2"
+          onClick={onDelete}
+          title="Remove the boundary and give its audio to the neighbouring chunk"
+        >
           Delete chunk
         </button>
       </div>
-      <p className="hint">
-        Delete removes the boundary and gives the audio to the neighbouring chunk. Exclude keeps it but skips it in
-        the sequence.
-      </p>
     </div>
   )
 }
@@ -411,6 +413,27 @@ function ItemDetails({
         </p>
       )}
 
+      <div className="control-head">
+        <span className="control-label">
+          Classification
+          <HelpTip text="The type groups the item in the sequence and in the build filters." />
+        </span>
+      </div>
+      <div className="type-picker" role="group" aria-label="Item type">
+        {TYPE_ORDER.map((type) => (
+          <button
+            key={type}
+            type="button"
+            className={`type-btn ${item.type === type ? 'active' : ''}`}
+            style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
+            onClick={() => onItemChange({ type })}
+          >
+            <i className="dot" />
+            {TYPE_META[type].label}
+          </button>
+        ))}
+      </div>
+
       <div className="stat-grid">
         <div>
           <span>Starts</span>
@@ -432,7 +455,10 @@ function ItemDetails({
 
       <section className="control-block">
         <div className="control-head">
-          <span>Fit to slot</span>
+          <span className="control-label">
+            Fit to slot
+            <HelpTip text="Stretches or squeezes the replacement so the result keeps the source timing." />
+          </span>
           <label className="check-inline">
             <input
               type="checkbox"
@@ -452,7 +478,6 @@ function ItemDetails({
           />
           <span className="muted">seconds</span>
         </div>
-        <p className="hint">Fit stretches or squeezes the replacement so the result keeps the source timing.</p>
       </section>
 
       {item.text && (
@@ -509,59 +534,75 @@ function TrackDetails({
   }, [track.id, track.label, track.variant, track.notes])
 
   const dirty = label !== track.label || variant !== track.variant || notes !== track.notes
+  const title = variant || label || (track.role === 'source' ? 'Source' : 'Replacement')
 
   return (
-    <div className="track-details">
-      <div className="track-details-head">
+    <details className="track-details">
+      <summary className="track-details-head">
         <span className={`role-chip ${track.role}`}>{track.role === 'source' ? 'Source' : 'Replacement'}</span>
-        <span className="muted">{formatDuration(track.duration)}</span>
+        <span className="track-details-name">{title}</span>
+        <span className="track-details-meta">{formatDuration(track.duration)}</span>
+        <svg className="track-details-chevron" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      </summary>
+      <div className="track-details-body">
+        <label>
+          <span>Variant</span>
+          <input value={variant} onChange={(event) => setVariant(event.target.value)} placeholder="Hafs, Warsh…" />
+        </label>
+        <label>
+          <span>Reciter / label</span>
+          <input value={label} onChange={(event) => setLabel(event.target.value)} />
+        </label>
+        <label>
+          <span>Notes</span>
+          <textarea value={notes} rows={2} onChange={(event) => setNotes(event.target.value)} />
+        </label>
+        <div className="inline-row spread">
+          <button type="button" className="btn sm" disabled={!dirty} onClick={() => onPatch({ label, variant, notes })}>
+            Save details
+          </button>
+          <button type="button" className="btn sm danger" onClick={onDelete}>
+            Remove track
+          </button>
+        </div>
       </div>
-      <label>
-        <span>Variant</span>
-        <input value={variant} onChange={(event) => setVariant(event.target.value)} placeholder="Hafs, Warsh…" />
-      </label>
-      <label>
-        <span>Reciter / label</span>
-        <input value={label} onChange={(event) => setLabel(event.target.value)} />
-      </label>
-      <label>
-        <span>Notes</span>
-        <textarea value={notes} rows={2} onChange={(event) => setNotes(event.target.value)} />
-      </label>
-      <div className="inline-row spread">
-        <button type="button" className="btn sm" disabled={!dirty} onClick={() => onPatch({ label, variant, notes })}>
-          Save details
-        </button>
-        <button type="button" className="btn sm danger" onClick={onDelete}>
-          Remove track
-        </button>
-      </div>
-    </div>
+    </details>
   )
 }
 
 function SettingsPanel({ project, onPatchProject }: Pick<Props, 'project' | 'onPatchProject'>) {
+  const toggleType = (type: ChunkType) => {
+    const next = project.settings.replaceTypes.includes(type)
+      ? project.settings.replaceTypes.filter((item) => item !== type)
+      : [...project.settings.replaceTypes, type]
+    onPatchProject({ settings: { ...project.settings, replaceTypes: next } })
+  }
+
   return (
     <div className="settings-panel">
-      <h3>Replace types</h3>
-      <p className="hint">When a source chunk has one of these types, the sequence uses a replacement chunk.</p>
-      <div className="check-list">
-        {TYPE_ORDER.map((type) => (
-          <label key={type} className="check-inline">
-            <input
-              type="checkbox"
-              checked={project.settings.replaceTypes.includes(type)}
-              onChange={(event) => {
-                const next = event.target.checked
-                  ? [...project.settings.replaceTypes, type]
-                  : project.settings.replaceTypes.filter((item) => item !== type)
-                onPatchProject({ settings: { ...project.settings, replaceTypes: next } })
-              }}
-            />
-            <i className="dot" style={{ background: TYPE_META[type].color }} />
-            {TYPE_META[type].label}
-          </label>
-        ))}
+      <h3>
+        Replace types
+        <HelpTip text="When a source chunk has one of these types, the sequence uses a replacement chunk instead." />
+      </h3>
+      <div className="type-picker" role="group" aria-label="Replace types">
+        {TYPE_ORDER.map((type) => {
+          const active = project.settings.replaceTypes.includes(type)
+          return (
+            <button
+              key={type}
+              type="button"
+              className={`type-btn ${active ? 'active' : ''}`}
+              style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
+              onClick={() => toggleType(type)}
+              aria-pressed={active}
+            >
+              <i className="dot" />
+              {TYPE_META[type].label}
+            </button>
+          )
+        })}
       </div>
 
       <h3>Rendering</h3>
@@ -575,30 +616,32 @@ function SettingsPanel({ project, onPatchProject }: Pick<Props, 'project' | 'onP
         />
         Fit replacements to their slot by default
       </label>
-      <div className="settings-row">
-        <span>Fade at cuts</span>
-        <NumberField
-          value={project.settings.fadeMs}
-          min={0}
-          max={200}
-          onCommit={(value) => onPatchProject({ settings: { ...project.settings, fadeMs: value } })}
-          suffix="ms"
-        />
-      </div>
-      <div className="settings-row">
-        <span>Build bitrate</span>
-        <select
-          value={project.settings.buildBitrate}
-          onChange={(event) =>
-            onPatchProject({ settings: { ...project.settings, buildBitrate: Number(event.target.value) } })
-          }
-        >
-          {[128, 192, 256, 320].map((bitrate) => (
-            <option key={bitrate} value={bitrate}>
-              {bitrate} kbps
-            </option>
-          ))}
-        </select>
+      <div className="settings-grid">
+        <div className="setting-field">
+          <span>Fade at cuts</span>
+          <NumberField
+            value={project.settings.fadeMs}
+            min={0}
+            max={200}
+            onCommit={(value) => onPatchProject({ settings: { ...project.settings, fadeMs: value } })}
+            suffix="ms"
+          />
+        </div>
+        <div className="setting-field">
+          <span>Build bitrate</span>
+          <select
+            value={project.settings.buildBitrate}
+            onChange={(event) =>
+              onPatchProject({ settings: { ...project.settings, buildBitrate: Number(event.target.value) } })
+            }
+          >
+            {[128, 192, 256, 320].map((bitrate) => (
+              <option key={bitrate} value={bitrate}>
+                {bitrate} kbps
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
     </div>
   )
@@ -627,6 +670,7 @@ export function Inspector(props: Props) {
           onSplit={props.onSplit}
           onToggleEnabled={props.onToggleEnabled}
           onPlayChunk={props.onPlayChunk}
+          onAddToSequence={props.onAddToSequence}
           onSetMapping={props.onSetMapping}
         />
       </aside>
@@ -653,15 +697,10 @@ export function Inspector(props: Props) {
       <div className="inspector-body">
         <header className="inspector-head">
           <div>
-            <span className="inspector-kicker">Nothing selected</span>
             <span className="inspector-title">Project setup</span>
           </div>
+          <HelpTip text="Select a chunk on a waveform or in the list to trim it. Drag a region edge for coarse cuts, then use the sliders and nudge buttons for precise boundaries." />
         </header>
-
-        <p className="hint">
-          Select a chunk on a waveform or in the list to trim it. Drag a region edge for coarse cuts, then use the
-          sliders and nudge buttons for sample-accurate boundaries.
-        </p>
 
         {missingRoles.length > 0 && (
           <div className="missing-tracks">

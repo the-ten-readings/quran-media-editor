@@ -3,6 +3,7 @@ import type { ChunkType, OutputItem, Project } from '../types'
 import { TYPE_META, TYPE_ORDER } from '../lib/theme'
 import { formatDuration, formatTime } from '../lib/format'
 import { trackAudioUrl } from '../api'
+import { HelpTip } from './HelpTip'
 
 interface Props {
   project: Project
@@ -11,11 +12,6 @@ interface Props {
   onAuto: (mode: 'replace' | 'source' | 'types', types?: ChunkType[]) => void
   onClear: () => void
   onReorder: (from: number, to: number) => void
-  onBuild: () => void
-  onItemChange: (patch: Partial<OutputItem>) => void
-  onItemRemove: () => void
-  onItemMove: (direction: -1 | 1) => void
-  onItemOpenChunk: () => void
   onFitAll: (fit: boolean) => void
   onTransport: (transport: { toggle: () => void; isPlaying: () => boolean } | null) => void
 }
@@ -55,41 +51,6 @@ function RewindIcon() {
   )
 }
 
-function FitTargetInput({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState(value.toFixed(2))
-
-  useEffect(() => {
-    setDraft(value.toFixed(2))
-  }, [value])
-
-  const commit = () => {
-    const next = Number(draft)
-    if (Number.isFinite(next) && next >= 0.05) onCommit(Math.round(next * 1000) / 1000)
-    else setDraft(value.toFixed(2))
-  }
-
-  return (
-    <input
-      className="fit-target-input"
-      type="number"
-      min={0.05}
-      step={0.05}
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault()
-          commit()
-          event.currentTarget.blur()
-        }
-      }}
-      aria-label="Fit target in seconds"
-      title="Fit target in seconds"
-    />
-  )
-}
-
 export function OutputPanel({
   project,
   selectedItemId,
@@ -97,11 +58,6 @@ export function OutputPanel({
   onAuto,
   onClear,
   onReorder,
-  onBuild,
-  onItemChange,
-  onItemRemove,
-  onItemMove,
-  onItemOpenChunk,
   onFitAll,
   onTransport,
 }: Props) {
@@ -323,9 +279,6 @@ export function OutputPanel({
   const activeTrack = activeSegment
     ? project.tracks.find((track) => track.id === activeSegment.item.trackId)
     : null
-  const selectedItem = selectedItemId ? items.find((item) => item.id === selectedItemId) ?? null : null
-  const selectedIndex = selectedItem ? items.findIndex((item) => item.id === selectedItem.id) : -1
-  const selectedIsReplacement = Boolean(selectedItem && replacementIds.has(selectedItem.trackId))
   const scaleTicks = total > 0 ? [0, 0.25, 0.5, 0.75, 1] : []
 
   return (
@@ -347,55 +300,69 @@ export function OutputPanel({
           >
             {allFit ? 'Fit all on' : fitCount > 0 ? `Fit ${fitCount}/${replacementItems.length}` : 'Fit all'}
           </button>
-          <button type="button" className="btn sm primary" onClick={onBuild} disabled={!items.length}>
-            Build MP3
-          </button>
+          <HelpTip text="Select an item on the timeline to edit it in the inspector." />
         </div>
       </header>
 
       <div className="auto-bar">
-        <button
-          type="button"
-          className="btn sm primary"
-          onClick={() => onAuto('replace')}
-          disabled={!hasSourceChunks || !hasReplacement}
-          title={hasReplacement ? undefined : 'Add a replacement track first'}
-        >
-          Replace {replaceLabel}
-        </button>
-        <button type="button" className="btn sm" onClick={() => onAuto('source')} disabled={!hasSourceChunks}>
-          Source order
-        </button>
-        <span className="auto-sep" />
-        <span className="bulk-label">Only</span>
-        {TYPE_ORDER.map((type) => {
-          const active = typeSelection.includes(type)
-          return (
-            <button
-              key={type}
-              type="button"
-              className={`chip sm ${active ? 'active' : ''}`}
-              onClick={() =>
-                setTypeSelection((current) =>
-                  current.includes(type) ? current.filter((item) => item !== type) : [...current, type],
-                )
-              }
-            >
-              <i className="dot" style={{ background: TYPE_META[type].color }} />
-              {TYPE_META[type].label}
-            </button>
-          )
-        })}
-        <button
-          type="button"
-          className="btn sm"
-          onClick={() => onAuto('types', typeSelection)}
-          disabled={typeSelection.length === 0 || !hasSourceChunks}
-        >
-          Use types
-        </button>
-        <span className="auto-sep" />
-        <button type="button" className="btn sm ghost" onClick={onClear} disabled={!items.length}>
+        <div className="auto-group">
+          <span className="bar-label">Auto-build</span>
+          <button
+            type="button"
+            className="btn sm primary"
+            onClick={() => onAuto('replace')}
+            disabled={!hasSourceChunks || !hasReplacement}
+            title={
+              hasReplacement
+                ? 'Rebuild the sequence from the source order, swapping the replaced types for replacement chunks'
+                : 'Add a replacement track first'
+            }
+          >
+            Replace {replaceLabel}
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => onAuto('source')}
+            disabled={!hasSourceChunks}
+            title="Rebuild the sequence from the source chunks in their original order"
+          >
+            Source order
+          </button>
+        </div>
+        <div className="auto-group">
+          <span className="bar-label">Filter</span>
+          {TYPE_ORDER.map((type) => {
+            const active = typeSelection.includes(type)
+            return (
+              <button
+                key={type}
+                type="button"
+                className={`chip sm ${active ? 'active' : ''}`}
+                onClick={() =>
+                  setTypeSelection((current) =>
+                    current.includes(type) ? current.filter((item) => item !== type) : [...current, type],
+                  )
+                }
+                aria-pressed={active}
+                title={`Include ${TYPE_META[type].label.toLowerCase()} chunks in the type build`}
+              >
+                <i className="dot" style={{ background: TYPE_META[type].color }} />
+                {TYPE_META[type].label}
+              </button>
+            )
+          })}
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => onAuto('types', typeSelection)}
+            disabled={typeSelection.length === 0 || !hasSourceChunks}
+            title="Build the sequence from the filtered chunk types only"
+          >
+            Build from these
+          </button>
+        </div>
+        <button type="button" className="btn sm ghost auto-clear" onClick={onClear} disabled={!items.length}>
           Clear
         </button>
       </div>
@@ -467,7 +434,10 @@ export function OutputPanel({
                 'ready'
               )}
             </span>
-            <span className="program-hint">virtual preview · no render</span>
+            <span className="program-preview" title="Playback previews the sequence without rendering a file">
+              preview
+            </span>
+            <HelpTip text="Click the lane to seek, drag a chunk to reorder. Nothing is rendered until you build." />
           </div>
 
           <div className="program-scale" aria-hidden="true">
@@ -565,78 +535,6 @@ export function OutputPanel({
             </div>
             <div className="program-playhead" style={{ left: `${progress}%` }} />
           </div>
-
-          <div className="program-foot">
-            <span>Drag a chunk to reorder the result.</span>
-            <span className="muted">Click the lane to seek.</span>
-          </div>
-
-          {selectedItem && (
-            <div className="program-actionbar">
-              <div className="tab-id">
-                <span className="tab-index">{selectedIndex + 1}</span>
-                <span className="tab-meta">
-                  {TYPE_META[selectedItem.type].label} · {formatTime(selectedItem.start, { ms: false })} –{' '}
-                  {formatTime(selectedItem.end, { ms: false })}
-                </span>
-              </div>
-              <div className="tab-types">
-                {TYPE_ORDER.map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    className={`type-btn sm ${selectedItem.type === type ? 'active' : ''}`}
-                    style={{ '--type-color': TYPE_META[type].color } as React.CSSProperties}
-                    onClick={() => onItemChange({ type })}
-                  >
-                    <i className="dot" />
-                    {TYPE_META[type].label}
-                  </button>
-                ))}
-              </div>
-              <div className="tab-actions">
-                <button
-                  type="button"
-                  className="btn xs"
-                  onClick={() => onItemMove(-1)}
-                  disabled={selectedIndex <= 0}
-                >
-                  ← Earlier
-                </button>
-                <button
-                  type="button"
-                  className="btn xs"
-                  onClick={() => onItemMove(1)}
-                  disabled={selectedIndex >= items.length - 1}
-                >
-                  Later →
-                </button>
-                {selectedIsReplacement && (
-                  <>
-                    <button
-                      type="button"
-                      className={`btn xs ${selectedItem.fit ? 'active' : ''}`}
-                      onClick={() => onItemChange({ fit: !selectedItem.fit })}
-                      title="Fit this replacement to its slot"
-                    >
-                      {selectedItem.fit ? 'Fit on' : 'Fit'}
-                    </button>
-                    <FitTargetInput
-                      value={selectedItem.fitTarget ?? selectedItem.end - selectedItem.start}
-                      onCommit={(value) => onItemChange({ fit: true, fitTarget: value })}
-                    />
-                    <span className="muted fit-target-unit">s</span>
-                  </>
-                )}
-                <button type="button" className="btn xs" onClick={onItemOpenChunk}>
-                  Open chunk
-                </button>
-                <button type="button" className="btn xs danger" onClick={onItemRemove}>
-                  Remove
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </section>

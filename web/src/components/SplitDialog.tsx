@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { ChunkType, Project, Track } from '../types'
 import { TYPE_META, TYPE_ORDER } from '../lib/theme'
 import { Modal } from './Modal'
+import { HelpTip } from './HelpTip'
 
 export function SplitDialog({
   projectId,
@@ -132,7 +133,10 @@ export function SplitDialog({
             </div>
           )}
           <label className="file-field">
-            <span>Transcript file</span>
+            <span>
+              Transcript file
+              <HelpTip text="Accepts SRT, WebVTT, Whisper JSON, or a JSON array with start/end cues. Cuts land in the middle of the silence between cues. The cues are stored on the track so you can re-apply them later." />
+            </span>
             <input
               type="file"
               accept=".srt,.vtt,.json,.txt"
@@ -141,11 +145,6 @@ export function SplitDialog({
             />
             {file && <span className="muted">{file.name}</span>}
           </label>
-          <p className="hint">
-            Accepts SRT, WebVTT, Whisper JSON, or a JSON array with start/end cues. Each cue becomes one chunk, and
-            cuts land in the middle of the silence between cues. The cues are stored on the track, so you can re-apply
-            them later without uploading the file again.
-          </p>
           {typePicker}
           <label className="check-inline">
             <input
@@ -162,6 +161,7 @@ export function SplitDialog({
           <label>
             <span>
               Silence threshold <strong>{threshold} dB</strong>
+              <HelpTip text="Useful for the replacement reading when no transcript exists. Lower the threshold if quiet recitation is missed; raise it if breaths create false cuts." />
             </span>
             <input
               type="range"
@@ -187,10 +187,6 @@ export function SplitDialog({
               disabled={busy}
             />
           </label>
-          <p className="hint">
-            Useful for the replacement reading when no transcript exists. Lower the threshold if quiet recitation is
-            being missed; raise it if breaths create false cuts.
-          </p>
           {typePicker}
         </form>
       )}
